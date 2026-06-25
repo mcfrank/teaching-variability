@@ -1,0 +1,540 @@
+---
+title: "Teaching games: coin-flip vs. Gaussian concept (side-by-side)"
+author: "Generated analysis — separate from the paper draft"
+date: "`r format(Sys.Date())`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: hide
+    fig_width: 9
+    fig_height: 4
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      cache = TRUE, fig.align = "center")
+library(tidyverse)
+library(ggthemes)
+theme_set(theme_bw() +
+            theme(strip.background = element_blank(), panel.grid = element_blank()))
+
+COIN_CSV     <- "../sims_admin/raw_data_041017_3Per11Nu_exp_large.csv"
+GAUSS_CSV    <- "../sims_admin/python/gaussian/gaussian_data.csv"
+PERSTU_CSV   <- "../sims_admin/python/gaussian/bonus_perstudent.csv"
+GROUPING_CSV <- "../sims_admin/python/gaussian/bonus_grouping.csv"
+SENS_CSV     <- "../sims_admin/python/gaussian/sensitivity_tau.csv"
+SENS_AP_CSV  <- "../sims_admin/python/gaussian/sensitivity_assessprec.csv"
+```
+
+This report places the original **coin-flip** teaching game (Liu & Frank) next to a
+**Gaussian** version of the same game, to check whether the paper's conclusions are
+artifacts of the binary coin concept or general features of teaching a heterogeneous
+class. It is intentionally kept separate from the paper draft. A companion notebook,
+`teaching_empirical.Rmd`, links the model's mechanisms to classroom data and re-scores
+its conclusions with a test-score-like mastery metric.
+
+# The model
+
+## The teaching game
+
+A teacher wants a classroom of students $S = \{s_1, \dots, s_n\}$ to learn a target
+concept $C$. Each student is a Bayesian learner holding a prior belief about $C$; the
+teacher shows a set of examples $E$, and every student updates to a posterior. Students
+differ in their priors — this heterogeneity is the whole problem. We score teaching by
+**information gain**: the total reduction in Kullback–Leibler divergence between the
+target and the students' beliefs, summed across the class,
+
+$$ \mathrm{IG}(E) \;=\; \sum_{s \in S}\Big[\, D_{\mathrm{KL}}\!\big(C \,\|\, s\big) \;-\; D_{\mathrm{KL}}\!\big(C \,\|\, s\!+\!E\big)\,\Big]. $$
+
+The teacher chooses the examples that maximize this sum. When the teacher does not know
+the students' priors, it can spend some of its limited time on **formative assessments**
+(diagnostic queries that refine its estimate of each student but teach nothing), trading
+teaching time for knowledge that enables better targeting and **ability grouping**
+(tracking).
+
+We instantiate this game for two concepts: the original **coin** game (a Beta–Bernoulli
+learner — the model in the paper) and a **Gaussian** game (this report). Because the
+Gaussian version is new, we describe it in full first, then place the two side by side.
+
+## The Gaussian teaching game
+
+**Concept and target.** The teacher teaches the value of a continuous quantity $\mu^*$ —
+a length, a price, any one-dimensional magnitude. The target is not a single point but a
+*distribution* the teacher wants students to hold, $C = \mathcal N(m_T,\, 1/\lambda_T)$,
+centered on the true value $m_T = \mu^*$. The target precision $\lambda_T$ sets how
+sharply students should come to know it (the analog of the coin target's concentration
+$\nu$).
+
+**Students.** Each student $j$ is a Bayesian learner with a Gaussian prior over the
+quantity, $s_j = \mathcal N(m_{0j},\, 1/\lambda_0)$. The prior **mean** $m_{0j}$ is the
+student's current best guess — their prior knowledge or "ability" — and varies across the
+class; the prior **precision** $\lambda_0$ is how *confident* they are (held fixed in the
+main analysis, varied in the bonus). A class is a draw of $n = 100$ students with
+$m_{0j} \sim \mathrm{Uniform}[0,1] + \delta$, where $\delta \sim \mathcal N(0,
+\sigma_{\text{between}}^2)$ is a **school-level offset**: classes differ not only in their
+internal spread but in their average *level*, with some classes ahead and some behind (as
+real classrooms do — Ganimian slides 5–6; $\sigma_{\text{between}} = 0.15$, an intraclass
+correlation of $\approx 0.2$). This between-class variance matters below: it means a
+teacher who knows only the grand population mean is genuinely uncertain whether *its* class
+is ahead or behind, so assessment is worthwhile even without ability grouping.
+
+```{r model-helpers, include=FALSE}
+# closed-form Gaussian-model helpers for the illustrative figures in this section
+.LAM0 <- 55; .LAMT <- 50; .TAU <- 2; .MT <- 0.6; .M <- 8; .xs <- seq(-0.15, 1.15, length.out = 400)
+.klg <- function(mP,vP,mQ,vQ) 0.5*(log(vQ/vP) + (vP+(mP-mQ)^2)/vQ - 1)
+.pm  <- function(m0, xbar, m=.M) (.LAM0*m0 + m*.TAU*xbar)/(.LAM0 + m*.TAU)
+.ox  <- function(m0, m=.M){ lamn <- .LAM0+m*.TAU; pmin(pmax((.MT-(.LAM0/lamn)*mean(m0))/(m*.TAU/lamn),-1),2) }
+```
+
+```{r belief-fig, fig.height=3.1, fig.width=6.4, fig.cap="A class is a distribution of beliefs (blue, differing in prior mean) around one target concept (red)."}
+set.seed(1); .means <- sort(runif(9, 0.12, 0.92))
+ggplot() +
+  geom_line(data = map_dfr(seq_along(.means), ~tibble(x=.xs, d=dnorm(.xs,.means[.x],1/sqrt(.LAM0)), w=.x)),
+            aes(x, d, group = w), color = "#268bd2", alpha = 0.55, linewidth = 0.5) +
+  geom_line(data = tibble(x=.xs, d=dnorm(.xs,.MT,1/sqrt(.LAMT))), aes(x, d), color = "#dc322f", linewidth = 1.3) +
+  labs(x = expression("belief about the quantity " * mu*"*"), y = "density") +
+  theme(axis.text.y = element_blank(), axis.ticks.y = element_blank())
+```
+
+**Examples and learning.** An example is a real number $x$ that a student treats as a
+noisy observation of the quantity, $x \sim \mathcal N(\mu^*,\, 1/\tau)$, with known
+observation precision $\tau$. By Gaussian–Gaussian conjugacy, after a lecture of $m$
+examples the student's posterior is Gaussian with
+
+$$ \lambda_n = \lambda_0 + m\tau, \qquad m_n = \frac{\lambda_0\, m_{0} + \tau \sum_i x_i}{\lambda_n}. $$
+
+Precision simply **adds**, and the mean is a precision-weighted average of prior and data.
+Notice the posterior depends on the examples *only through their sum* $\sum_i x_i$ —
+equivalently the lecture mean $\bar x$ — so the teacher's entire choice of what to present
+collapses to a single number:
+
+$$ m_n = \frac{\lambda_0 m_0 + m\tau\,\bar x}{\lambda_n}. $$
+
+Examples are **bounded**, $x \in [-1, 2]$ (a teacher cannot give arbitrarily extreme
+examples), so the lecture mean $\bar x$ is bounded too — which is what prevents perfectly
+reaching students whose priors are far from the target.
+
+**Objective.** As in the coin game, learning is the reduction in KL divergence from the
+target, summed over the class. Between two Gaussians the divergence is elementary (no
+digamma or log-beta):
+
+$$ D_{\mathrm{KL}}\!\big(\mathcal N(m_T,\sigma_T^2)\,\|\,\mathcal N(m,\sigma^2)\big) = \log\frac{\sigma}{\sigma_T} + \frac{\sigma_T^2 + (m_T-m)^2}{2\sigma^2} - \tfrac12, $$
+
+and a student's information gain is $\mathrm{IG}_j = D_{\mathrm{KL}}(C \,\|\, s_j) -
+D_{\mathrm{KL}}(C \,\|\, s_j{+}E)$, summed across the class.
+
+**The optimal lecture (closed form).** Because $m_n$ is linear in $\bar x$ and the only
+$\bar x$-dependent part of each student's KL is the quadratic $(m_T - m_n)^2$, the summed
+IG is *quadratic* in $\bar x$. Its maximizer is the lecture that drives the class's
+*average* posterior onto the target, clipped to the example bound:
+
+$$ \bar x^\star = \mathrm{clip}\!\left( \frac{n\,m_T - \sum_j \lambda_0 m_{0j}/\lambda_n}{m\tau \sum_j 1/\lambda_n},\; -1,\; 2 \right). $$
+
+With a common $\lambda_0$ this is simply: *aim the lecture so the average student lands on
+the target.*
+
+```{r lecture-fig, fig.height=2.9, fig.width=8.4, fig.cap="One lecture (aimed at the class mean): the average student lands on target (red dashed); the tails miss. Grey = prior, blue = posterior after the lecture."}
+.m0s <- c(0.35, 0.60, 0.85); .xb <- .ox(.m0s)
+map_dfr(seq_along(.m0s), function(i) {
+  mn <- .pm(.m0s[i], .xb)
+  bind_rows(tibble(x=.xs, d=dnorm(.xs,.m0s[i],1/sqrt(.LAM0)), state="prior", mean=.m0s[i]),
+            tibble(x=.xs, d=dnorm(.xs,mn,1/sqrt(.LAM0+.M*.TAU)), state="after lecture", mean=mn)) %>%
+    mutate(who = c("low","middle","high")[i])
+}) %>% mutate(who = fct_relevel(who,"low","middle","high")) %>%
+  ggplot(aes(x, d)) +
+  geom_area(data = . %>% filter(state=="prior"), fill = "grey82") +
+  geom_line(data = . %>% filter(state=="after lecture"), color = "#268bd2", linewidth = 0.9) +
+  geom_vline(xintercept = .MT, linetype = "dashed", color = "#dc322f") +
+  geom_vline(aes(xintercept = mean), data = . %>% filter(state=="after lecture"), color = "#268bd2", linewidth = 0.4) +
+  facet_wrap(~who) + labs(x = expression("belief about " * mu*"*"), y = NULL) +
+  theme(axis.text.y = element_blank(), axis.ticks.y = element_blank())
+```
+
+**Why heterogeneity is the ceiling.** Substituting $\bar x^\star$ back, the achievable
+information gain splits into two terms,
+
+$$ \mathrm{IG}_{\max} = \mathrm{IG}_{\text{avg}} \;-\; \frac{(\lambda_0/\lambda_n)^2}{2\,\sigma_n^2}\sum_j (m_{0j} - \bar m_0)^2, $$
+
+where $\mathrm{IG}_{\text{avg}}$ is the gain delivered to a student exactly at the class
+mean, and the second term is a **penalty equal to the within-class variance of student
+prior means** (times a constant). The teacher can serve the *average* student perfectly,
+but pays for the spread around that average — so "variance between students limits
+learning" is here an algebraic identity, and ability grouping's job is explicit: partition
+students to shrink within-class prior variance.
+
+```{r variance-fig, fig.height=3.4, fig.width=4.6, fig.cap="Variability persists: even the best lecture shrinks the spread of student understanding only by a fixed factor ($\\lambda_0/\\lambda_n$), so a class that starts varied ends varied."}
+.k <- .LAM0 / (.LAM0 + .M*.TAU)
+ggplot(tibble(prior_sd = seq(0, 0.45, length.out = 50)) %>% mutate(post_sd = .k*prior_sd),
+       aes(prior_sd, post_sd)) +
+  geom_abline(slope = 1, color = "grey55", linetype = "dashed") +
+  geom_line(color = "#268bd2", linewidth = 1.3) +
+  annotate("text", x = 0.30, y = 0.315, label = "no teaching", color = "grey55", angle = 33, size = 3.6) +
+  annotate("text", x = 0.33, y = .k*0.33 - 0.05, label = sprintf("after the best lecture\n(slope %.2f)", .k),
+           color = "#268bd2", hjust = 0.5, vjust = 1, size = 3.2) +
+  coord_equal(xlim = c(0,0.46), ylim = c(0,0.46)) +
+  labs(x = "spread of student levels (before)", y = "spread of understanding (after)")
+```
+
+**Uncertain teachers and assessment.** A teacher who does not know the priors $m_{0j}$
+must estimate them, by **empirical-Bayes shrinkage**: it starts from a prior centered on
+the population mean of student levels, with strength equal to the *population precision*
+(the spread of student abilities), and updates it with each **assessment** round of
+$q = 3$ noisy queries, $u \sim \mathcal N(m_{0j},\, 1/\kappa)$. With no assessment the
+estimate *is* the population mean (the teacher "assumes everyone is average"); as data
+accumulate they overwhelm the prior, so the estimate compresses individual students toward
+the class mean and de-biases gradually (the slope of estimated-vs-true level rises like
+$k/(k+1)$ after $k$ assessments — see the empirical companion notebook). The query
+precision $\kappa$ separately controls how *informative* one assessment is (its default is
+calibrated to the coin model — see the assessment-precision sweep below). Assessments cost
+teaching time: of $12$ periods, those spent assessing are not spent teaching, so
+$m = 12 - (\text{\# assessments})$.
+
+**Conditions and parameters.** We cross three teacher-knowledge regimes — **perfect**
+(knows true $m_{0j}$), **uncertain** (uses assessed estimates), and **naive** (ignores
+students; teaches honest target-centered examples) — with two grouping policies, *random*
+vs. *by ability* (sort on true or estimated level, then split into equal classes).
+Defaults: $\lambda_0 = 55$, $\lambda_T = 50$, $\tau = 2$, $\kappa = 4$,
+$\sigma_{\text{between}} = 0.15$; target $m_T \in \{.5, .6, .7, .8, .9\}$; $1$–$10$ classes
+of $100$ students; $0$–$12$ assessments.
+
+## The two concepts side by side
+
+The Gaussian game keeps the coin game's structure and objective, swapping only the concept
+and conjugate family. (In the coin game the KL divergence is *also* closed-form, via the
+digamma function $\psi$ — full derivation, with a sign correction, in
+`../writeup/journal/supplemental.Rmd`; there the teacher's move is the integer count of heads
+$h \in \{0,\dots,m\}$.)
+
+| | Coin game (original) | Gaussian game (this report) |
+|---|---|---|
+| Concept $C$ | weight of a coin | value of a continuous quantity $\mu^*$ |
+| Target | $\mathrm{Beta}(\nu\mu,\, \nu(1-\mu))$ | $\mathcal N(m_T,\, 1/\lambda_T)$ |
+| Student prior | $\mathrm{Beta}(\alpha, \beta)$ | $\mathcal N(m_0,\, 1/\lambda_0)$ |
+| "Ability" (varies across class) | prior mean $\alpha/(\alpha{+}\beta)$ | prior mean $m_0$ |
+| "Confidence" | prior strength $\nu = \alpha{+}\beta$ (fixed) | prior precision $\lambda_0$ (fixed; *varied in the bonus*) |
+| Example | a coin flip (0/1) | a value $x$, bounded $x \in [-1, 2]$ |
+| Teacher's choice | number of heads $h$ of $m$ flips | lecture mean $\bar x$ |
+| Objective | summed KL reduction | **identical** |
+
+## How a single example moves a belief
+
+The core intuition — and the reason a classroom is hard — is that the *same* example
+moves different students in different directions relative to the target. The panels
+below show a student who starts **below** the target and one who starts **above** it
+(grey = prior), and what happens to each belief when the teacher provides an example
+that points upward (a head, or a high-valued example; coloured = posterior). The dashed
+line is the target concept. The upward example helps the low student and *hurts* the
+high student — so no single lecture is right for a varied class.
+
+```{r demo, fig.height=4.4, fig.width=8.5}
+target_mu <- 0.6
+xs <- seq(0.001, 0.999, length.out = 400)        # coin support [0,1]
+xg <- seq(-0.2, 1.3, length.out = 400)           # gaussian plotting range
+
+# --- Coin (Beta): two students, then show +2 heads ---
+beta_panel <- function(a, b, who) {
+  bind_rows(
+    tibble(x = xs, dens = dbeta(xs, a, b),       state = "prior",     mean = a/(a+b)),
+    tibble(x = xs, dens = dbeta(xs, a+2, b),      state = "+ example", mean = (a+2)/(a+b+2))
+  ) %>% mutate(concept = "Coin: Beta belief", student = who)
+}
+coin_demo <- bind_rows(beta_panel(2, 5, "starts low (helped)"),
+                       beta_panel(7, 2, "starts high (hurt)"))
+
+# --- Gaussian (Normal): two students, then show a high lecture (model defaults) ---
+lam0 <- 55; tau <- 2; m <- 8; xbar <- 1.0
+norm_panel <- function(m0, who) {
+  ln <- lam0 + m*tau; mn <- (lam0*m0 + m*tau*xbar)/ln
+  bind_rows(
+    tibble(x = xg, dens = dnorm(xg, m0, 1/sqrt(lam0)), state = "prior",     mean = m0),
+    tibble(x = xg, dens = dnorm(xg, mn, 1/sqrt(ln)),    state = "+ example", mean = mn)
+  ) %>% mutate(concept = "Gaussian: Normal belief", student = who)
+}
+gauss_demo <- bind_rows(norm_panel(0.30, "starts low (helped)"),
+                        norm_panel(0.85, "starts high (hurt)"))
+
+demo <- bind_rows(coin_demo, gauss_demo) %>%
+  mutate(state = fct_relevel(state, "prior", "+ example"),
+         student = fct_relevel(student, "starts low (helped)", "starts high (hurt)"))
+
+ggplot(demo, aes(x, dens)) +
+  geom_area(data = filter(demo, state == "prior"), fill = "grey80") +
+  geom_line(data = filter(demo, state == "+ example"), color = "#268bd2", linewidth = 0.9) +
+  geom_vline(xintercept = target_mu, linetype = "dashed", color = "#dc322f") +
+  geom_vline(aes(xintercept = mean, color = state), linewidth = 0.4, show.legend = FALSE) +
+  scale_color_manual(values = c("prior" = "grey50", "+ example" = "#268bd2")) +
+  facet_grid(concept ~ student, scales = "free") +
+  labs(x = "belief about the concept", y = "density",
+       caption = "grey = prior; blue = posterior after upward examples; red dashed = target concept (.6)") +
+  theme(axis.text.y = element_blank(), axis.ticks.y = element_blank())
+```
+
+```{r load-data}
+coin <- read_csv(COIN_CSV) %>%
+  filter(exponent == 1) %>%
+  rename(target = teacherMu) %>%
+  select(-exponent)
+
+gauss <- read_csv(GAUSS_CSV) %>%
+  rename(target = targetMean)
+
+tag <- function(d, model) d %>%
+  mutate(model = model,
+         grouping  = ifelse(str_detect(simType, "unsorted"), "random", "by ability"),
+         grouping  = fct_relevel(grouping, "random", "by ability"),  # random=blue, ability=red (paper convention)
+         knowledge = case_when(str_detect(simType, "Perfect") ~ "perfect",
+                               str_detect(simType, "Naive")   ~ "naive",
+                               TRUE                            ~ "uncertain"),
+         knowledge = fct_relevel(knowledge, "naive", "uncertain", "perfect"))
+
+both <- bind_rows(tag(coin, "Coin"), tag(gauss, "Gaussian")) %>%
+  mutate(model = fct_relevel(model, "Coin", "Gaussian"))
+```
+
+## Figure 1 analog — the assessment crossover
+
+Example regime: target = .6, 5 teachers. Lines show teacher knowledge (perfect /
+uncertain / naive); colors show grouping (random vs. by ability). Dots mark the
+number of assessments that maximizes information gain for the *uncertain* teacher.
+
+```{r fig1, fig.height=4.2}
+ig1 <- both %>%
+  filter(target == 0.6, numTeachers == 5) %>%
+  group_by(model, grouping, knowledge, numAssessments) %>%
+  summarise(IG = mean(IG), .groups = "drop")
+
+maxes <- ig1 %>% filter(knowledge == "uncertain") %>%
+  group_by(model, grouping) %>%
+  slice_max(IG, n = 1, with_ties = FALSE)
+
+ggplot(ig1, aes(numAssessments, IG, color = grouping, linetype = knowledge)) +
+  geom_line() +
+  geom_point(data = maxes, size = 3) +
+  facet_wrap(~model, scales = "free_y") +
+  scale_color_solarized(name = "Grouping") +
+  scale_linetype_discrete(name = "Teacher knowledge") +
+  labs(x = "Number of assessments", y = "Information gain (nats)") +
+  theme(legend.position = "bottom", legend.box = "vertical")
+```
+
+Both games show the same structure: (i) perfect teachers (dotted) gain nothing from
+assessment, so their IG only falls as assessment eats teaching time; (ii) ability
+grouping (red) dramatically helps perfect teachers; (iii) for *uncertain* teachers
+(solid), that grouping benefit is unavailable without assessment — at 0 assessments
+sorted equals random — and is unlocked by a moderate number of assessments before
+teaching time runs out (the dots).
+
+## Figure 2 analog — class size vs. ability grouping (perfect teachers)
+
+Proportional information gain, perfect teachers, 0 assessments. Left: reducing class
+size alone (vs. one class of 100). Right: adding ability grouping (vs. ungrouped at
+the same class size). Colors are target concepts.
+
+```{r fig2, fig.height=4.5}
+perfect <- both %>%
+  filter(knowledge == "perfect", numAssessments == 0) %>%
+  select(model, trialNum, simType, IG, numTeachers, target) %>%
+  pivot_wider(names_from = simType, values_from = IG)
+
+size <- perfect %>%
+  group_by(model, target, trialNum) %>%
+  mutate(prop = (unsortedPerfectTeachers -
+                   unsortedPerfectTeachers[numTeachers == 1]) /
+                 unsortedPerfectTeachers[numTeachers == 1]) %>%
+  group_by(model, target, numTeachers) %>%
+  summarise(mean = mean(prop), se = sd(prop)/sqrt(n()), .groups="drop") %>%
+  mutate(condition = "Class size reduction alone")
+
+grouping <- perfect %>%
+  group_by(model, target, trialNum, numTeachers) %>%
+  mutate(prop = (sortedPerfectTeachers - unsortedPerfectTeachers) /
+                 unsortedPerfectTeachers) %>%
+  group_by(model, target, numTeachers) %>%
+  summarise(mean = mean(prop), se = sd(prop)/sqrt(n()), .groups="drop") %>%
+  mutate(condition = "+ Ability grouping")
+
+bind_rows(size, grouping) %>%
+  mutate(condition = fct_relevel(condition, "Class size reduction alone")) %>%
+  ggplot(aes(100/numTeachers, mean, color = factor(target))) +
+  geom_line() +
+  geom_linerange(aes(ymin = mean-2*se, ymax = mean+2*se)) +
+  facet_grid(model ~ condition, scales = "free_y") +
+  scale_x_reverse(breaks = round(100/c(1,2,3,5,10))) +
+  scale_color_solarized(name = "Target concept") +
+  labs(x = "Class size (students)", y = "Proportional IG") +
+  theme(legend.position = "bottom")
+```
+
+In both games, class-size reduction *alone* yields small gains (note the differing
+y-scales — both are modest), whereas ability grouping yields large gains, and in both
+games the grouping benefit is largest for the least-extreme concept (.5) and smallest
+for the most extreme (.9). The continuous concept reproduces the qualitative ordering.
+
+## Figure 4 analog — how much assessment is optimal?
+
+Number of assessments that maximizes IG for an *uncertain* teacher, by target concept,
+for random vs. ability-grouped classes.
+
+```{r fig4, fig.height=4}
+both %>%
+  filter(knowledge == "uncertain") %>%
+  group_by(model, target, grouping, numAssessments) %>%
+  summarise(IG = mean(IG), .groups = "drop") %>%
+  group_by(model, target, grouping) %>%
+  slice_max(IG, n = 1, with_ties = FALSE) %>%
+  ggplot(aes(numAssessments, IG, color = factor(target))) +
+  geom_path(color = "grey60") +
+  geom_point(size = 3) +
+  facet_grid(grouping ~ model, scales = "free") +
+  scale_color_solarized(name = "Target concept") +
+  labs(x = "Optimal number of assessments", y = "Information gain (nats)") +
+  theme(legend.position = "bottom")
+```
+
+In both games the optimal amount of assessment is modest and *decreases* as the target
+becomes more extreme (easier), and ability-grouped classes warrant more assessment than
+randomly-grouped ones. Note that assessment is worthwhile even for *randomly*-grouped
+classes (top row): because classes differ in their average level ($\sigma_{\text{between}}
+> 0$), a teacher who knows only the population mean must assess to learn whether *this*
+class is ahead or behind before it can aim a lecture. So assessment serves two distinct
+purposes — calibrating to a class's *level* (helps even random classes) and *sorting*
+within it (the larger effect, in the ability-grouped row). With i.i.d. classes
+($\sigma_{\text{between}} = 0$) the first purpose vanishes and the random row collapses to
+~zero assessments — which is *why* this between-class variance, an empirical fact, belongs
+in the model.
+
+## Bonus — prior precision (confidence / stubbornness) as a teaching axis
+
+The Gaussian game exposes a dimension the coin game cannot naturally express: a
+student's prior **precision** λ₀ — how *confident* they are, separate from whether
+they are *right*. Here student confidences vary over a factor of 5 (prior SD ≈ 0.06
+for the most confident to ≈ 0.30 for the least), with a perfect-knowledge teacher.
+
+### Who is (un)teachable?
+
+Per-student information gain in a single mixed class, as a function of how wrong the
+student starts (prior-mean error) and how confident they are.
+
+```{r bonus-perstudent, fig.height=4}
+ps <- read_csv(PERSTU_CSV)
+ps %>%
+  mutate(err_bin = cut(mean_error, c(0,.1,.2,.3,.5,1),
+                       labels=c("0–.1",".1–.2",".2–.3",".3–.5",".5–1")),
+         conf = cut(prior_sd, quantile(prior_sd, c(0,1/3,2/3,1)),
+                    include.lowest=TRUE,
+                    labels=c("most confident","medium","least confident"))) %>%
+  group_by(err_bin, conf) %>% summarise(IG = mean(IG), .groups="drop") %>%
+  ggplot(aes(err_bin, IG, fill = conf)) +
+  geom_col(position = "dodge") +
+  geom_hline(yintercept = 0, linewidth = .3) +
+  scale_fill_solarized(name = "Student confidence (prior precision)") +
+  labs(x = "How wrong the student starts (|prior mean − target|)",
+       y = "Per-student information gain (nats)") +
+  theme(legend.position = "bottom")
+```
+
+Confidence **amplifies the stakes** of one-size-fits-all teaching. For students who
+start far from the target, being confident means there is more divergence to remove,
+so a well-aimed lecture produces *large* gains. But for students who already start near
+the target, a confident prior is a liability: the lecture aimed at the class average
+drags them off-target, and their concentrated belief magnifies the resulting loss —
+producing *negative* information gain. (This complements Zhu, Liu & Lopes 2017, who
+show stubborn learners are costlier to drive to a fixed error criterion.)
+
+### Does grouping by confidence help?
+
+When students differ in confidence, which tracking criterion recovers the most
+learning? We compare random assignment, grouping by ability (m₀), by confidence (λ₀),
+and by the precision-weighted prior (λ₀·m₀) that the lecture actually acts on.
+
+```{r bonus-grouping, fig.height=3.8}
+read_csv(GROUPING_CSV) %>%
+  group_by(numTeachers, grouping) %>%
+  summarise(mean = mean(IG), se = sd(IG)/sqrt(n()), .groups="drop") %>%
+  ggplot(aes(numTeachers, mean, color = grouping)) +
+  geom_line() + geom_point() +
+  geom_linerange(aes(ymin = mean-2*se, ymax = mean+2*se)) +
+  scale_color_solarized(name = "Grouping criterion") +
+  scale_x_continuous(breaks = c(1,2,3,5,10)) +
+  labs(x = "Number of classes", y = "Information gain (nats)",
+       title = "Grouping under heterogeneous confidence") +
+  theme(legend.position = "bottom")
+```
+
+Grouping by **ability (prior mean)** remains the dominant strategy even when confidence
+varies; grouping by confidence alone helps far less, and the precision-weighted prior
+is intermediate. The intuition: the optimal lecture sets the class's *mean* posterior
+to the target, so what matters for grouping is reducing the spread of prior *means*
+within a class — confidence determines an individual's teachability but not the best
+way to partition the class.
+
+## Are the quantitative differences meaningful?
+
+Where the two games differ quantitatively, the difference is a **calibration**, not a
+structural divergence. The clearest example is the *uncertain* teacher's optimal number
+of assessments (the peak in Fig 1, plotted in Fig 4). That peak sits where the marginal
+value of one more assessment (better grouping) equals its cost (one fewer teaching
+example) — and it is set by **two** model parameters: how much a student learns from one
+teaching example (the observation precision τ), and how much the teacher learns about a
+student from one assessment (the query precision).
+
+**Example strength (τ).** Sweeping τ slides the optimal number of assessments from about
+4 to 11. We set the default to **τ = 2**, placing the Gaussian game in the same "weak
+example" regime as the coin model (a single coin flip adds just 1 to a prior strength of
+~11).
+
+```{r sensitivity, fig.height=3.4, fig.width=7}
+sens <- read_csv(SENS_CSV)
+peaks <- sens %>% group_by(tau) %>% slice_max(IG, n = 1, with_ties = FALSE)
+ggplot(sens, aes(numAssessments, IG, color = factor(tau), group = tau)) +
+  geom_line() + geom_point(data = peaks, size = 3) +
+  scale_color_viridis_d(name = "Example strength τ") +
+  labs(x = "Number of assessments", y = "Information gain (nats)",
+       title = "Optimal-assessment peak vs. example strength τ",
+       subtitle = "dots = peak") +
+  theme(legend.position = "right")
+```
+
+**Assessment precision.** The second knob is how informative one assessment is. In the
+coin game an example and an assessment are the *same* event (a coin flip), so they are
+automatically equally (weakly) informative. In the Gaussian game they are separate
+parameters; we set the assessment query precision so that the teacher's ability to tell
+students apart after *k* assessments matches the coin (R² ≈ 0.50 / 0.67 / 0.75 for
+*k* = 1, 2, 3, vs the coin's 0.46 / 0.63 / 0.72). Sweeping it shows the peak slides from
+6 (noisy assessment) to 3 (near-diagnostic assessment):
+
+```{r sensitivity-ap, fig.height=3.4, fig.width=7}
+ap <- read_csv(SENS_AP_CSV)
+ap_pk <- ap %>% group_by(query_prec) %>% slice_max(IG, n = 1, with_ties = FALSE)
+ggplot(ap, aes(numAssessments, IG, color = factor(query_prec), group = query_prec)) +
+  geom_line() + geom_point(data = ap_pk, size = 3) +
+  scale_color_viridis_d(name = "Assessment\nprecision", option = "C", end = 0.9) +
+  labs(x = "Number of assessments", y = "Information gain (nats)",
+       title = "Optimal-assessment peak vs. assessment precision",
+       subtitle = "dots = peak; coin-matched default ≈ 4") +
+  theme(legend.position = "right")
+```
+
+With both knobs set to coin-matched values, the Gaussian game's optimum lands around
+**4–5 assessments** — a bit later than the coin's ~3, reflecting genuine structural
+differences (the continuous lecture, the bounded-example constraint) rather than a tuning
+choice. The point is that the *exact* peak is jointly determined by these calibrations,
+while the **qualitative** results below — the crossover, tracking ≫ class size, and the
+target-dependent, modest optimum — are invariant across the entire sweep.
+
+## Where the analogy is tight, and where it differs
+
+- **Tight (robust to calibration):** the assessment crossover (Fig 1), the
+  small-class-size / large-grouping contrast (Fig 2), the modest and target-dependent
+  optimal assessment (Fig 4), and the central "variance limits learning" result — all
+  reproduce, now with closed-form math.
+- **A genuine structural difference:** in the Gaussian game the teacher's choice is a
+  single continuous lecture mean rather than a count of binary examples, so it is the
+  *bounded-example* constraint (not the binary 0/1 structure) that prevents perfectly
+  serving extreme students. A perfect Gaussian teacher can always serve the class *mean*
+  exactly, so within-class variance is the sole ceiling — which is why the closed-form
+  decomposition is so clean.
+- **A new axis:** prior *precision* (confidence) becomes a separately-manipulable
+  dimension that the coin game folded into a fixed constant — see the bonus above.
+```

@@ -1,0 +1,218 @@
+---
+title: "Confronting the teaching model with a tracking experiment (Duflo, Dupas & Kremer 2011)"
+author: "Generated analysis — separate from the paper draft"
+date: "`r format(Sys.Date())`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: hide
+    fig_width: 9
+    fig_height: 4
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      cache = TRUE, fig.align = "center")
+library(tidyverse)
+library(ggthemes)
+theme_set(theme_bw() +
+            theme(strip.background = element_blank(), panel.grid = element_blank()))
+
+DDK <- "../data/ddk_data"   # tidy CSVs produced by ../sims_admin/python/gaussian/ddk_analysis.py
+student  <- read_csv(file.path(DDK, "ddk_student.csv"))
+section  <- read_csv(file.path(DDK, "ddk_section.csv"))
+quartile <- read_csv(file.path(DDK, "ddk_quartile.csv"))
+results  <- read_csv(file.path(DDK, "ddk_results.csv"))
+model_s  <- read_csv(file.path(DDK, "ddk_model_section.csv"))
+trk <- function(x) factor(ifelse(x==1,"tracked","non-tracked"), c("non-tracked","tracked"))
+```
+
+The model's central claim is that **within-class variability in student preparation limits
+learning**. Duflo, Dupas & Kremer (2011, *AER*) ran an experiment almost purpose-built to
+test it. This notebook is a first, honest confrontation of the model's prediction with
+their data; it is separate from the paper draft, and from the model notebooks
+(`teaching_comparison.Rmd`, `teaching_empirical.Rmd`).
+
+> **Data.** Replication files for *"Peer Effects, Teacher Incentives, and the Impact of
+> Tracking: Evidence from a Randomized Evaluation in Kenya."* Git-ignored; see
+> `../data/ddk_data/README.md`. Run `sims_admin/python/gaussian/ddk_analysis.py` to regenerate the tidy CSVs
+> read here.
+
+## The natural experiment
+
+In 121 Kenyan schools, grade 1 was split into two sections. In **tracked** schools,
+students were assigned to sections **by baseline score**; in **non-tracked** schools,
+**randomly**. So tracking is a *randomized reduction in within-class variance* — exactly
+the lever the model says matters. Indeed, tracking roughly halves the within-section
+spread of baseline scores:
+
+```{r d1, fig.height=3.2, fig.width=6.5}
+section %>% mutate(tracking = trk(tracking)) %>%
+  ggplot(aes(sd_base, fill = tracking)) +
+  geom_histogram(bins = 30, alpha = 0.8, position = "identity") +
+  scale_fill_solarized(name = NULL) +
+  labs(x = "within-section SD of baseline scores", y = "# sections",
+       title = "Tracking compresses within-class variability")
+```
+
+```{r d1b}
+section %>% group_by(tracking = trk(tracking)) %>%
+  summarise(`mean within-section baseline SD` = round(mean(sd_base), 2),
+            sections = n(), .groups = "drop") %>% knitr::kable()
+```
+
+## Result 1 — tracking raises learning across the whole distribution
+
+Endline scores are standardized to the comparison group. The intent-to-treat effect of
+tracking (controlling own baseline and the cross-randomized school-management treatment,
+school-clustered SEs) reproduces DDK's headline:
+
+```{r itt}
+itt <- results %>% filter(term == "tracking")
+sprintf("Tracking effect on endline: %.3f SD (SE %.3f, p = %.3f)",
+        itt$coef, itt$se, itt$p) |> cat()
+```
+
+Crucially — as the model predicts — the gain is **not** concentrated in one group: making
+classes homogeneous lets the teacher target *every* section better, so students at all
+baseline quartiles benefit:
+
+```{r d2, fig.height=3.4, fig.width=6.5}
+quartile %>%
+  ggplot(aes(base_q, effect)) +
+  geom_hline(yintercept = 0, linewidth = 0.3) +
+  geom_hline(yintercept = itt$coef, linetype = "dashed", color = "grey55") +
+  geom_pointrange(aes(ymin = effect-1.96*se, ymax = effect+1.96*se),
+                  color = "#268bd2", size = 0.6) +
+  labs(x = "baseline quartile", y = "tracking effect on endline (SD)",
+       title = "Tracking helps across the baseline distribution",
+       subtitle = "dashed = overall effect; bars = 95% CI")
+```
+
+This "helps everyone" pattern is the signature of the variance/targeting channel and
+distinguishes it from a pure remediation story (which would help only the bottom).
+
+## Result 2 — within-class variance, not just peer mean, predicts learning
+
+DDK interpret tracking partly through **peer effects** (a student's classmates' *mean*
+level). Our model adds a distinct channel: the *variance* of classmates' levels, because a
+spread-out class is harder for one teacher to serve. We can put both in the same
+regression (with own baseline), and ask which moves endline:
+
+```{r coefplot, fig.height=2.8, fig.width=7}
+results %>%
+  mutate(label = recode(term,
+           tracking = "Tracking (randomized\nvariance reduction)",
+           SDstream_std_mark = "Within-class variance\n(our channel)",
+           MEANstream_std_mark = "Peer mean\n(peer-effects channel)"),
+         label = fct_reorder(label, coef)) %>%
+  ggplot(aes(coef, label)) +
+  geom_vline(xintercept = 0, linewidth = 0.3) +
+  geom_pointrange(aes(xmin = coef-1.96*se, xmax = coef+1.96*se), color = "#268bd2") +
+  labs(x = "effect on endline (SD)", y = NULL,
+       title = "Within-class variance has the predicted (negative) sign,\nover and above the peer mean")
+```
+
+Holding own baseline and the peer mean, higher within-class variance is associated with
+**lower** learning — the model's predicted sign — while the peer mean itself is near zero
+here. The variance coefficient is imprecise (it is not significant on its own), and for an
+honest reason: variance is nearly *binary* in this design (tracked vs. not), so once the
+randomized contrast is used there is little independent variation left to estimate a smooth
+dose-response.
+
+## The model's counterpart — and why the teacher's knowledge matters
+
+The first thing to get right when taking the model to these data is **between-class
+variance**. An earlier version of this comparison ran a *perfect* teacher that re-centers
+its lecture to each section's true mean. That assumption makes a class's *level* costless —
+so the model implies tracking should drive every section to the same place, **erasing**
+class-level differences. But that is exactly backwards from the data, where a section's
+baseline level is the *dominant* predictor of its endline.
+
+Real classes differ enormously in average level (between-class variance — Ganimian slides
+5–6), and a real teacher does **not** know where a given section sits; tracking only helps
+if the teacher *re-targets* to the track, a point DDK themselves stress. The model in
+`teaching_comparison.Rmd` now includes this: a school-level offset
+$\delta \sim \mathcal N(0,\sigma_{\text{between}}^2)$, and an **uncertain** teacher that,
+lacking knowledge of its class's level, aims its lecture at the grand population mean and
+only partially re-targets. Under that teacher the class mean **persists** to endline.
+
+Running both teachers on the **actual section compositions** makes the point sharply.
+**Each dot below is one class section** — two per school, ~216 sections in all — colored by
+whether its school was randomized to tracking. The *x*-axis is the section's mean baseline
+score. The red (tracked) points fall into two clusters because that is precisely what
+tracking does: it sorts students by baseline into a **low-ability** section and a
+**high-ability** section (means ≈ ∓0.8), with a gap in between. Non-tracked schools assign
+students randomly, so both of their sections sit near the school average (blue, ≈ 0). The
+data's defining feature — a section's baseline mean strongly predicts its endline
+(slope ≈ 0.5) — is reproduced by the *uncertain* teacher and **completely missed** by the
+perfect one:
+
+```{r meanpersist, fig.height=3.6, fig.width=9}
+mk <- function(df, x, src) df %>% transmute(mean_base, y = scale({{x}})[,1],
+                                            tracking = trk(tracking), src = src)
+bind_rows(
+  mk(section, endline_z,     "Data (endline)"),
+  mk(model_s, endl_perfect,  "Model — perfect teacher"),
+  mk(model_s, endl_uncertain,"Model — uncertain teacher")
+) %>% mutate(src = fct_relevel(src, "Data (endline)", "Model — perfect teacher")) %>%
+  ggplot(aes(mean_base, y)) +
+  geom_point(aes(color = tracking), alpha = 0.45, size = 1) +
+  geom_smooth(method = "lm", se = TRUE, color = "black", linewidth = 0.7) +
+  facet_wrap(~src) +
+  scale_color_solarized(name = "School randomized to:") +
+  labs(x = "section's mean baseline score (standardized)",
+       y = "section's mean endline (standardized)",
+       title = "Only the uncertain teacher reproduces the data's class-mean persistence",
+       subtitle = "perfect re-centering erases class-level differences; the data and the uncertain teacher keep them",
+       caption = paste("Each point = one class section (two per school, ~216 sections).",
+                       "Tracking sorts students by baseline into a low- and a high-ability section",
+                       "(the two red clusters); non-tracked schools assign randomly (blue, near the school mean).")) +
+  theme(plot.caption = element_text(hjust = 0))
+```
+
+```{r persist-coefs}
+slope <- function(y, x) coef(lm(scale(y)[,1] ~ x))[2]
+tibble(
+  source = c("Data (endline)", "Model — perfect teacher", "Model — uncertain teacher"),
+  `class-mean persistence (slope)` = round(c(
+    slope(section$endline_z, section$mean_base),
+    slope(model_s$endl_perfect, model_s$mean_base),
+    slope(model_s$endl_uncertain, model_s$mean_base)), 2)) %>% knitr::kable()
+```
+
+So the earlier "model overstates the variability effect" diagnosis was right, and the cause
+is now explicit: a perfectly re-centering teacher puts *all* the action on within-class
+variance because it has assumed away between-class variance. Once the teacher is uncertain
+about its class's level — as real teachers are — the class mean carries the signal it does
+in the data, and the pure within-variance effect becomes a weak residual (the data cannot
+sharply identify it; see Result 2). The robust evidence for the model's variance mechanism
+is therefore the **randomized tracking contrast** (Result 1), not a section-level
+dose-response. We deliberately do **not** force a quantitative magnitude match: the model's
+predicted effect sizes depend on unpinned parameters (learning per lesson, prior strength,
+where the curriculum sits).
+
+## Summary and caveats
+
+- **Match (robust):** the randomized reduction in within-class variance (tracking) raises
+  learning ~0.14 SD, *across the whole distribution* — the model's central prediction, and
+  its "homogeneous classes help everyone" corollary.
+- **Match (structural):** with between-class variance and an *uncertain* teacher, the model
+  reproduces the data's dominant feature — class-level persistence (slope ≈ 0.5) — which a
+  perfectly re-centering teacher erases. This is the right way to take the model to these
+  data, and it is *why* tracking helps only when teachers adapt to the track.
+- **Directional, imprecise:** holding the class mean and own baseline, within-class variance
+  predicts lower learning, with the peer mean near zero — the model's targeting channel,
+  distinct from peer effects, but the data cannot sharply identify it (variance is nearly
+  binary here).
+- **Caveats.** (1) DDK attribute tracking partly to peer effects, which our model omits; we
+  claim only that the variance/targeting channel accounts for *part* of the effect.
+  (2) The within-variance dose-response is imprecise because variance is essentially binary
+  in this design — the randomized contrast (Result 1) is the strong evidence. (3) Model
+  outcomes are not in test-SD units, so we match sign/structure, not magnitude; the model's
+  predicted effect sizes depend on unpinned parameters.
+- **What a calibrated fit would need:** a dataset with graded *within-class variance* (not
+  just tracked/not) and a mapping from the model's outcome to test scores — a natural next
+  step for a collaboration with the authors of these studies.
+```

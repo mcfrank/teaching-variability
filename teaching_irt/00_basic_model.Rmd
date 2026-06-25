@@ -1,0 +1,179 @@
+---
+title: "Classroom variability and learning — 00. The basic model"
+subtitle: "A Gaussian learning-accumulator model on an IRT scaffold"
+author: "Frank & Ganimian (in prep)"
+date: "`r format(Sys.Date())`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: hide
+    fig_width: 9
+    fig_height: 4
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      cache = TRUE, fig.align = "center")
+library(tidyverse); library(ggthemes)
+theme_set(theme_bw(base_size = 13) +
+          theme(strip.background = element_blank(), panel.grid = element_blank(),
+                legend.position = "bottom"))
+BLUE <- "#268bd2"; RED <- "#dc322f"; GREEN <- "#859900"; ORANGE <- "#cb4b16"; GREY <- "grey55"
+source("irt_model.R")
+set.seed(1)
+```
+
+> **Working title.** *Modeling the role of classroom variability in learning outcomes.*
+> This notebook (`00`) lays out the model. Two companion notebooks step through the
+> observable patterns it produces: `01` for a **knowledgeable** teacher who knows each
+> student's level, and `02` for an **uncertain** teacher who must *assess* to find out.
+
+We model teaching in the **achievement** frame rather than the communication frame. Each
+student has a latent **ability** $\theta$; an item of difficulty $b$ is answered correctly
+with $P=\sigma(\theta-b)$ (the Rasch model). The grade-level concept sits at a difficulty
+$b^\*$, and students *lag* it by varying amounts. The model has two jobs: **learning** (how
+instruction raises $\theta$) and **assessment** (how a test reveals $\theta$). All three
+notebooks share the model code in [`irt_model.R`](irt_model.R).
+
+# The learning operator
+
+The communication model used *attraction*: a belief is pulled toward an example and can move
+**away** from the target. The achievement model is instead **monotone accumulation gated by
+calibration** — each example is a unit impulse to the accumulator, scaled by how well it is
+calibrated to the student's current level:
+
+$$ \theta_j \;\leftarrow\; \theta_j + \alpha\, K(e - \theta_j). $$
+
+$\theta$ only ever rises; the kernel $K$ controls *how much*, never the *direction*. A
+too-easy example ($e \ll \theta$) gives $K\approx 0$ — no gain, not a downward pull. We
+compare a **symmetric** Gaussian kernel (peak at calibration) to an **asymmetric ZPD** kernel
+(peak slightly above $\theta$, sharp cutoff for too-hard material). The symmetric kernel is
+the workhorse; the ZPD asymmetry is a robustness knob, not load-bearing.
+
+```{r kernels}
+dd <- tibble(d = seq(-3, 3, length.out = 400)) %>%
+  mutate(symmetric = Ksym(d), `ZPD (asymmetric)` = Kzpd(d)) %>%
+  pivot_longer(-d, names_to = "kernel")
+ggplot(dd, aes(d, value, color = kernel)) + geom_line(linewidth = 1) +
+  geom_vline(xintercept = 0, color = GREY, linetype = "dashed") +
+  scale_color_manual(values = c(symmetric = BLUE, `ZPD (asymmetric)` = ORANGE)) +
+  labs(x = "example level - student level  (e - theta)", y = "learning gate K",
+       title = "An example helps most when calibrated to the student",
+       subtitle = "too easy (left) or too hard (right) does little; ZPD peaks just above the student")
+```
+
+## Dynamics: monotone, and the high achiever is simply not served
+
+Three students (well below, near, and above a lecture pitched at $L=1$). The low and middle
+students climb toward the lecture level; the high student gains essentially nothing — but is
+**not pushed down**. This removes the "high achiever hurt" disanalogy by construction.
+
+```{r trajectories, fig.height=3.6, fig.width=6.5}
+L <- 1; m <- 12
+traj <- map_dfr(c(`starts low`=-1.5, `starts near`=0.8, `starts high`=2.8), function(t0) {
+  th <- t0; out <- th
+  for (i in seq_len(m)) { th <- th + ALPHA * Ksym(L - th); out <- c(out, th) }
+  tibble(exposure = 0:m, theta = out)
+}, .id = "student")
+ggplot(traj, aes(exposure, theta, color = student)) +
+  geom_hline(yintercept = L, linetype = "dashed", color = GREY) +
+  annotate("text", x = 0.3, y = L + 0.12, label = "lecture level L", color = GREY, hjust = 0, size = 3.4) +
+  geom_line(linewidth = 1) + geom_point(size = 1.4) +
+  scale_color_solarized() +
+  labs(x = "number of examples", y = expression("ability " * theta),
+       title = "Learning is monotone; the high student just doesn't gain")
+```
+
+# Variance limits learning (a clean analytic law)
+
+For a class with $\theta \sim \mathcal N(\mu, \sigma^2)$ taught at the optimal pitch, mean
+learning from one example is the Gaussian-kernel convolution
+
+$$\overline{\Delta\theta}=\alpha\,\frac{w}{\sqrt{w^2+\sigma^2}},$$
+
+**monotone decreasing in within-class SD**, with no confound. This identity is the analytic
+engine behind every pattern in notebook `01`: *anything that reduces within-class variance
+raises learning, and it does so more than anything that merely changes class size.* The
+symmetric kernel matches the closed form exactly; the ZPD kernel gives the same qualitative
+law.
+
+```{r variance-law, fig.height=3.6, fig.width=6.8}
+mean_gain <- function(sigma, K, alpha = ALPHA, w = KW, n = 400) {
+  th <- rnorm(n, 0, sigma)
+  Ls <- seq(-2, 2, length.out = 81)
+  max(sapply(Ls, function(L) mean(alpha * K(L - th))))     # optimal single-example pitch
+}
+sds <- seq(0.05, 2, length.out = 30)
+vl <- bind_rows(
+  tibble(sigma = sds, gain = sapply(sds, mean_gain, K = Ksym), kernel = "symmetric (sim)"),
+  tibble(sigma = sds, gain = sapply(sds, mean_gain, K = Kzpd), kernel = "ZPD (sim)"),
+  tibble(sigma = sds, gain = ALPHA * KW / sqrt(KW^2 + sds^2), kernel = "closed form  alpha*w/sqrt(w^2+sigma^2)"))
+ggplot(vl, aes(sigma, gain, color = kernel, linetype = kernel)) + geom_line(linewidth = 1) +
+  scale_color_manual(values = c("symmetric (sim)"=BLUE, "ZPD (sim)"=ORANGE,
+                                "closed form  alpha*w/sqrt(w^2+sigma^2)"="black")) +
+  scale_linetype_manual(values = c("symmetric (sim)"=1, "ZPD (sim)"=1,
+                                   "closed form  alpha*w/sqrt(w^2+sigma^2)"=2)) +
+  labs(x = "within-class SD of ability", y = "mean learning at optimal pitch",
+       title = "More within-class variance -> less learning, no matter the pitch")
+```
+
+# Assessment: why grade-level tests are blind to lagging students
+
+Standard IRT: a test is a set of item difficulties $\{b\}$; the Fisher information about a
+student's ability is $I(\theta)=\sum_i p_i(1-p_i)$, **peaked where $b_i \approx \theta$**. A
+**grade-level test** (all items near $b^\*$) carries almost no information about a student who
+lags far below it — the teacher can test endlessly and learn nothing about who needs what. A
+**below-/broad-level test** locates the lagging students. This is the measurement fact that
+the uncertain teacher (notebook `02`) lives and dies by.
+
+```{r fisher, fig.height=3.6, fig.width=6.8}
+bstar <- 2
+tests <- list(`grade-level test (b = b*)` = rep(bstar, 6),
+              `broad test (b spans levels)` = seq(-2, 2, length.out = 6))
+info <- map_dfr(names(tests), function(nm) {
+  b <- tests[[nm]]
+  tibble(theta = seq(-3, 3, length.out = 200), test = nm) %>%
+    rowwise() %>% mutate(SE = fisher_se(theta, b)) %>% ungroup()
+})
+ggplot(info, aes(theta, SE, color = test)) + geom_line(linewidth = 1) +
+  geom_vline(xintercept = bstar, color = GREY, linetype = "dashed") +
+  annotate("text", x = bstar-0.1, y = 4.5, label = "grade level", color = GREY, hjust = 1, size = 3.4) +
+  coord_cartesian(ylim = c(0, 6)) +
+  scale_color_manual(values = c(`grade-level test (b = b*)`=RED, `broad test (b spans levels)`=BLUE)) +
+  labs(x = expression("student's true ability " * theta), y = "measurement error of estimated ability",
+       title = "A grade-level test cannot see students who lag the grade")
+```
+
+Estimating each student's ability from each test (posterior mean / EAP, weak prior) makes the
+consequence concrete: the grade-level test shrinks every lagging student toward the prior —
+the estimates **compress** and carry almost no rank information. This is the model's version
+of the Djaker "teacher estimates regress to the mean" signature (notebook `02`).
+
+```{r est-scatter, fig.height=3.4, fig.width=8.4}
+cls2 <- rnorm(500, 0, 1.3)
+scat <- map_dfr(names(tests), function(nm)
+  tibble(test = nm, theta = cls2,
+         est = assess_class(cls2, tests[[nm]], prior_mean = 0, prior_sd = 2)))
+ggplot(scat, aes(theta, est)) +
+  geom_abline(slope = 1, color = GREY) +
+  geom_point(alpha = 0.15, size = 0.7, color = BLUE) +
+  geom_smooth(method = "lm", se = FALSE, color = RED) +
+  facet_wrap(~test) + coord_equal(xlim = c(-4,4), ylim = c(-4,4)) +
+  labs(x = expression("true ability " * theta), y = "estimated ability",
+       title = "The grade-level test produces near-useless estimates for lagging students")
+```
+
+# Where this goes
+
+The model has exactly two moving parts — a **learning** operator and an **assessment**
+operator — and one master quantity, **within-class variance of ability**. Everything in the
+two companion notebooks is a consequence:
+
+- **`01` Knowledgeable teacher** (knows $\theta$). Variability matters more than class size;
+  the teacher's *objective* decides who gets taught (teach to the low / middle / high); and
+  ability grouping produces gains by cutting within-group variance.
+- **`02` Uncertain teacher** (must assess). Ignorant teaching collapses as a class falls
+  behind; grouping helps only with informative assessment; you must assess *below* grade
+  level to re-pitch; and a teacher who over-trusts the curriculum under-reacts to what the
+  assessment shows.

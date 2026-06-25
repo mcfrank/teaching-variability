@@ -1,0 +1,50 @@
+# ============================================================================
+# teaching-variability — .gitignore
+# PUBLIC repo. Be conservative: never commit gated data or third-party PDFs.
+# ============================================================================
+
+# OS
+.DS_Store
+**/.DS_Store
+
+# --- CONFIDENTIAL / GATED DATA — NEVER COMMIT ------------------------------
+# Djaker data is shared by request and promised NOT to be redistributed;
+# DDK replication data is gated. Exclude the whole tree (incl. derived CSVs,
+# codebooks, raw .dta). READMEs can be force-added deliberately if desired.
+data/
+
+# --- third-party copyrighted PDFs ------------------------------------------
+papers/
+
+# --- Python environment, caches, large regenerable output -------------------
+**/.venv/
+__pycache__/
+*.pyc
+communication_model/coin/raw_data_python.csv
+
+# --- rendered R notebooks (HTML embeds raw data-derived figures!) + caches ---
+*.html
+*_files/
+*_cache/
+*.knit.md
+Rplots.pdf
+.Rproj.user/
+*.Rproj
+*.Rhistory
+.Rhistory
+*.RData
+*.Ruserdata
+*.rdb
+*.rdx
+
+# --- LaTeX / Beamer build artifacts (compiled deck embeds gated-data figs) ---
+slides/figs/
+slides/*.pdf
+slides/*.aux
+slides/*.log
+slides/*.nav
+slides/*.out
+slides/*.snm
+slides/*.toc
+slides/*.vrb
+slides/*.synctex.gz

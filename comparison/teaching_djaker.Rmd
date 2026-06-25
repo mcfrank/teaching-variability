@@ -1,0 +1,168 @@
+---
+title: "Confronting the teaching model with teachers' estimations (Djaker, Ganimian & Sabarwal 2024)"
+author: "Generated analysis — separate from the paper draft"
+date: "`r format(Sys.Date())`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: hide
+    fig_width: 9
+    fig_height: 4
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      cache = TRUE, fig.align = "center")
+library(tidyverse)
+library(ggthemes)
+theme_set(theme_bw() +
+            theme(strip.background = element_blank(), panel.grid = element_blank()))
+
+DJ <- "../data/djaker_data"   # tidy CSVs from ../sims_admin/python/gaussian/djaker_analysis.py
+dyads   <- read_csv(file.path(DJ, "djaker_dyads.csv"))
+summ    <- read_csv(file.path(DJ, "djaker_summary.csv"))
+tercile <- read_csv(file.path(DJ, "djaker_tercile.csv"))
+```
+
+The model's distinctive piece — beyond Zhu et al. (2017) — is the **uncertain teacher**:
+a teacher who does not know its students and must assess to find out. Djaker, Ganimian &
+Sabarwal (2024) measured exactly this, comparing teachers' **estimates** of their students'
+test scores to the students' **actual** scores. This notebook confronts the model's
+uncertain-teacher predictions with their Bangladesh data (403 teachers/classes, full class
+rosters of actual scores + the teacher's estimate of 3 students each, math and Bangla). It
+is separate from the paper draft and from the model notebooks.
+
+> **Data.** By request from A. Ganimian; not redistributable, so the raw file and the tidy
+> CSVs here are git-ignored. See `../data/djaker_data/README.md`. Regenerate the CSVs with
+> `sims_admin/python/gaussian/djaker_analysis.py`.
+
+## A1 — teachers operate at the near-zero-information end of the model
+
+In the model, a teacher's estimate after $k$ assessments is an empirical-Bayes shrinkage
+of the student toward the class anchor, with slope $w = k/(k+1)$ on the truth. So the
+**slope of estimated on actual scores is a direct read-out of how much student-specific
+information a teacher has.** Here it is almost flat:
+
+```{r a1, fig.height=3.8, fig.width=9}
+lab <- summ %>% mutate(txt = sprintf("slope w = %.2f   (R² = %.2f)\nimplied k = %.2f assessments",
+                                     slope_w, r2, implied_k))
+ggplot(dyads, aes(actual, estimated)) +
+  geom_abline(slope = 1, intercept = 0, color = "grey55") +
+  geom_point(alpha = 0.18, size = 0.7, color = "#268bd2",
+             position = position_jitter(1, 1)) +
+  geom_smooth(method = "lm", se = FALSE, color = "#dc322f", linewidth = 0.8) +
+  geom_text(data = lab, aes(x = 3, y = 96, label = txt), hjust = 0, vjust = 1, size = 3) +
+  facet_wrap(~subject) +
+  coord_equal(xlim = c(0, 100), ylim = c(0, 100)) +
+  labs(x = "student's actual score (% correct)", y = "teacher's estimate",
+       title = "Teachers' estimates barely track actual achievement")
+```
+
+The fitted slope is **0.05–0.09** (R² ≈ 0.01) — in the model, an *effective $k \approx
+0.05$–$0.1$ assessments*. Real teachers sit at the far-left, near-zero-information end of
+our Figure 1: they have almost no student-specific information, just as the uncertain
+teacher (with no assessment) assumes. The grey identity line shows where estimates would
+fall if teachers were accurate; the red line is how little they actually move with the
+truth.
+
+## A3 — the bias is the model's compression toward the class mean (Signature 1 / slide 8)
+
+The model predicts a specific *shape* of error: shrinkage toward the class mean
+**overestimates low students and underestimates high ones**, by an amount $(1-w)$ times
+their distance from the class mean. The data show exactly this pattern; the model's
+class-mean shrinkage at the fitted $w$ (open points) reproduces the compression, while the
+data add a subject-level **optimism offset** (math estimates run high, Bangla low) that
+mean-preserving shrinkage does not capture:
+
+```{r a3, fig.height=3.4, fig.width=7}
+tercile %>%
+  pivot_longer(c(data_bias, model_bias), names_to = "src", values_to = "bias") %>%
+  mutate(src = recode(src, data_bias = "data", model_bias = "model (shrinkage at fitted w)"),
+         terc = factor(tercile, labels = c("low", "middle", "high"))) %>%
+  ggplot(aes(terc, bias, fill = subject, alpha = src, group = interaction(subject, src))) +
+  geom_col(position = position_dodge(0.8), width = 0.7,
+           data = . %>% filter(src == "data")) +
+  geom_point(data = . %>% filter(src != "data"),
+             aes(color = subject), position = position_dodge(0.8), size = 2.4,
+             shape = 21, fill = "white", inherit.aes = TRUE, show.legend = FALSE) +
+  geom_hline(yintercept = 0, linewidth = 0.3) +
+  scale_fill_solarized() + scale_color_solarized() +
+  scale_alpha_manual(values = c(0.85, 1), guide = "none") +
+  labs(x = "student's within-class tercile", y = "teacher's bias (estimated − actual)",
+       title = "Overestimate low, underestimate high — the model's compression",
+       subtitle = "bars = data; open points = model class-mean shrinkage at the fitted w")
+```
+
+## A2 — but the spread teachers *do* show is noise: the overconfidence wedge
+
+Here the model and the data **instructively diverge**. A *rational* teacher this uncertain
+(slope $w \approx 0.07$) should barely differentiate students — its estimates would have a
+spread of only $w \times \mathrm{SD}(\text{actual})$, compressing everyone toward the class
+mean. Real teachers instead produce estimates almost as spread-out as reality — but that
+spread is **~99% noise, uncorrelated with achievement** (R² ≈ 0.01):
+
+```{r a2, fig.height=3.6, fig.width=7}
+summ %>%
+  transmute(subject,
+            `actual scores` = sd_actual,
+            `teacher estimates: noise` = noise_sd,
+            `teacher estimates: signal` = rational_sd,
+            `rational shrinker` = rational_sd) %>%
+  pivot_longer(-subject, names_to = "what", values_to = "sd") %>%
+  separate(what, into = c("bar", "part"), sep = ": ", fill = "right") %>%
+  mutate(bar = fct_relevel(bar, "actual scores", "teacher estimates", "rational shrinker"),
+         part = replace_na(part, "signal")) %>%
+  ggplot(aes(bar, sd, fill = part)) +
+  geom_col(width = 0.6) +
+  facet_wrap(~subject) +
+  scale_fill_manual(values = c(signal = "#268bd2", noise = "#dc322f"), name = NULL) +
+  labs(x = NULL, y = "SD of scores (% correct)",
+       title = "Teachers' estimates vary a lot — but the variation is noise",
+       subtitle = "a rational teacher with this accuracy would barely differentiate students") +
+  theme(axis.text.x = element_text(angle = 20, hjust = 1))
+```
+
+So the data refine the model: teachers are not *rationally* uncertain (which would mean
+admitting ignorance and teaching to the class mean) — they are **confidently wrong**, a
+behavioral wedge consistent with Djaker et al.'s finding that teachers express high
+confidence in these estimates. This is exactly why diagnostic feedback helps: teachers will
+not self-correct, because they do not perceive their own error.
+
+## A4 — classes really do differ in level (a Bangladesh-specific calibration check)
+
+The model's between-class-variance assumption — that classes sit at different average
+levels, so a teacher must assess to learn whether *its* class is ahead or behind — is borne
+out: the intraclass correlation of actual scores is substantial.
+
+```{r a4}
+summ %>% transmute(subject, `between-class SD` = round(between_sd, 1),
+                   `within-class SD` = round(within_sd, 1), ICC = round(icc, 2),
+                   `implied σ_between (model scale)` = round(sigma_between_implied, 2)) %>%
+  knitr::kable()
+```
+
+In math the between-class SD is as large as the within-class SD (ICC ≈ 0.5). On the model's
+$\mathrm{Uniform}[0,1]$ within-class scale this implies a between-class SD of ≈ 0.18–0.29 —
+in the same range as the model's 0.15 default, and if anything a bit higher. We report this
+as a *Bangladesh-specific* observation and **do not** change the model default from it (one
+context, one grade, one country).
+
+## Summary
+
+- **A1 (match):** the slope of estimated on actual scores is ≈ 0.05–0.09 — teachers have
+  essentially no student-specific information, the uncertain teacher's starting point.
+- **A3 (match):** estimates compress toward the class mean (overestimate low, underestimate
+  high) — the model's Signature 1 / slide-8 shape — plus a subject-level optimism offset.
+- **A2 (instructive mismatch):** teachers differentiate students far more than their
+  accuracy warrants, and that differentiation is noise. A rational uncertain teacher would
+  compress to the mean; real teachers are *confidently wrong* — the behavioral wedge that
+  makes external diagnostics valuable.
+- **A4 (assumption check):** classes genuinely differ in average level (ICC ≈ 0.28–0.51),
+  supporting the model's between-class-variance term — though we leave the default at 0.15.
+
+**Caveats.** This is a single context (Bangladesh, one grade, two subjects); the file has
+no learning outcomes (so we cannot test assessment → learning here) and no teacher
+confidence or student covariates (those would be a further request). The optimism offset
+and the noise structure are richer than the minimal model and would be natural next
+additions.

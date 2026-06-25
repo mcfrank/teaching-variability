@@ -1,0 +1,114 @@
+---
+title: "Classroom variability and learning — 05. An ordinal-ladder extension (ASER / TaRL)"
+subtitle: "Discrete competence levels, a ceiling, and teaching at the right level"
+author: "Frank & Ganimian (in prep)"
+date: "`r format(Sys.Date())`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: hide
+    fig_width: 9
+    fig_height: 4
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      cache = TRUE, fig.align = "center")
+library(tidyverse); library(ggthemes)
+theme_set(theme_bw(base_size = 13) +
+          theme(strip.background = element_blank(), panel.grid = element_blank(),
+                legend.position = "bottom"))
+BLUE <- "#268bd2"; RED <- "#dc322f"; GREEN <- "#859900"; ORANGE <- "#cb4b16"; GREY <- "grey55"
+source("irt_model.R")
+set.seed(1)
+```
+
+The continuous-ability model of notebooks `00`–`04` measures learning as movement of a latent
+$\theta$. Much LMIC evidence instead reports an **ordinal competence ladder** — most famously
+the **ASER** reading levels (*nothing → letter → word → paragraph → story*) used to evaluate
+**TaRL** ("Teaching at the Right Level"; Banerjee et al. 2016). This short notebook keeps the
+exact same learning operator but reads it out on an ordinal ladder, to show the model
+reproduces two ASER-specific facts that the continuous version cannot express:
+
+1. gains **concentrate on the behind-but-movable** and hit a **ceiling at the top rung**
+   (ASER's "Story" level shows no significant movement — Banerjee Table 4); and
+2. **teaching at the right level** lifts the whole ladder, while teaching at the grade
+   (top) level moves only those already near it.
+
+# The ladder
+
+A student still has a latent ability $\theta$; the **observed level** is the number of ordered
+competence thresholds $\{b_1<\dots<b_4\}$ they have passed, giving five ASER-style rungs.
+Learning is the *same* monotone accumulation operator from `00` acting on $\theta$; we simply
+report the rung.
+
+```{r ladder-def}
+ladder_b <- c(-1.2, 0.0, 1.2, 2.4)                       # 4 thresholds -> 5 rungs
+rungs <- c("nothing", "letter", "word", "paragraph", "story")
+level <- function(theta) 1 + rowSums(outer(theta, ladder_b, ">"))   # 1..5
+# draw a student currently sitting on rung `bl`
+draw_rung <- function(bl, n) {
+  lo <- if (bl == 1) ladder_b[1] - 2 else ladder_b[bl - 1]
+  hi <- if (bl == 5) ladder_b[4] + 2 else ladder_b[bl]
+  th <- runif(4 * n, lo, hi); th[level(th) == bl][seq_len(n)]
+}
+```
+
+# Pattern L1 — gains concentrate on the behind-but-movable, with a ceiling at the top
+
+Teaching a fixed lecture (pitched just above each student) and reading out the change in rung,
+the level-gain is largest for students in the **middle of the ladder** — far enough back to
+have room, far enough along to be reachable — and is **zero at the top rung** (already at
+"story," nowhere to go). This is the shape of Banerjee et al.'s Table 4.
+
+```{r l1-ceiling, fig.height=3.8, fig.width=6.8}
+gain_by_rung <- map_dfr(1:5, function(bl) {
+  v <- replicate(250, { th <- draw_rung(bl, 40); if (!length(th)) return(NA)
+    mean(level(lecture(th, mean(th) + 0.6)) - bl) })
+  tibble(base = bl, dlevel = mean(v, na.rm = TRUE))
+})
+ggplot(gain_by_rung, aes(factor(base, labels = rungs), dlevel)) +
+  geom_col(width = 0.7, fill = BLUE) +
+  labs(x = "student's baseline rung", y = "mean rungs gained",
+       title = "Gains concentrate in the movable middle; the top rung is a ceiling")
+```
+
+# Pattern L2 — teaching at the right level lifts the whole ladder
+
+When a class spans the ladder, a lecture pitched at the **grade (top) level** only moves the
+students already near the top (the rest are too far below the kernel's reach). **Teaching at
+the right level** — grouping by rung and pitching each group just above itself — moves the
+behind-but-movable students up, raising the whole distribution. This is the TaRL mechanism on
+its native ordinal outcome.
+
+```{r l2-tarl, fig.height=3.8, fig.width=7}
+cls <- c(draw_rung(1, 80), draw_rung(2, 80), draw_rung(3, 80), draw_rung(4, 40), draw_rung(5, 20))
+teach_at_grade <- level(lecture(cls, ladder_b[4] + 0.6)) - level(cls)          # pitch at top
+groups <- level(cls)
+teach_right <- map_dbl(seq_along(cls), function(i) {
+  L <- mean(cls[groups == groups[i]]) + 0.6; level(lecture(cls[i], L)) - level(cls)[i] })
+tibble(base = level(cls), `teach at grade level` = teach_at_grade, `teach at the right level` = teach_right) %>%
+  pivot_longer(-base, names_to = "strategy", values_to = "dlevel") %>%
+  group_by(base, strategy) %>% summarise(dlevel = mean(dlevel), .groups = "drop") %>%
+  ggplot(aes(factor(base, labels = rungs), dlevel, fill = strategy)) +
+  geom_col(position = position_dodge(0.8), width = 0.7) +
+  scale_fill_manual(values = c(`teach at grade level` = RED, `teach at the right level` = GREEN), name = NULL) +
+  labs(x = "student's baseline rung", y = "mean rungs gained",
+       title = "Teaching at grade level moves only the top; teaching at the right level lifts everyone")
+```
+
+# Summary — ordinal ladder
+
+- **L1.** The same accumulation operator, read out on an ordinal ladder, reproduces ASER's
+  signature: gains peak in the **movable middle** and vanish at the **top rung** (a ceiling).
+  The continuous model cannot show a ceiling; the ladder makes the "more complex learning
+  problem" reviewers asked for, with no new learning mechanism.
+- **L2.** Pitching at the grade (top) level helps only students already near it; **teaching at
+  the right level** lifts the behind-but-movable — TaRL's core claim, now on its native
+  outcome. This complements notebook `02`'s U3 (grouping needs good assessment): here grouping
+  is *by rung*, and the value of getting the rung right is explicit.
+
+This is a measurement-layer extension: latent learning is unchanged; only the read-out is
+ordinal. It connects the model to the ASER-scored RCT literature without abandoning the
+Gaussian-accumulator core.

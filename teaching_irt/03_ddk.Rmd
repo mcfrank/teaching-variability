@@ -1,0 +1,163 @@
+---
+title: "Classroom variability and learning — 03. Tracking in Kenya (Duflo, Dupas & Kremer 2011)"
+subtitle: "The knowledgeable-teacher composition patterns, against a randomized tracking experiment"
+author: "Frank & Ganimian (in prep)"
+date: "`r format(Sys.Date())`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: hide
+    fig_width: 9
+    fig_height: 4
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      cache = TRUE, fig.align = "center")
+library(tidyverse); library(ggthemes)
+theme_set(theme_bw(base_size = 13) +
+          theme(strip.background = element_blank(), panel.grid = element_blank(),
+                legend.position = "bottom"))
+BLUE <- "#268bd2"; RED <- "#dc322f"; GREEN <- "#859900"; ORANGE <- "#cb4b16"; GREY <- "grey55"
+source("irt_model.R")
+set.seed(1)
+
+DDK <- "../data/ddk_data"   # tidy CSVs from sims_admin/python/gaussian/ddk_analysis.py (git-ignored data)
+section  <- read_csv(file.path(DDK, "ddk_section.csv"))
+quartile <- read_csv(file.path(DDK, "ddk_quartile.csv"))
+results  <- read_csv(file.path(DDK, "ddk_results.csv"))
+trk <- function(x) factor(ifelse(x == 1, "tracked", "non-tracked"), c("non-tracked", "tracked"))
+```
+
+This notebook takes the **knowledgeable-teacher** composition patterns (notebook `01`) to a
+randomized field experiment. Duflo, Dupas & Kremer (2011, *AER*) split grade 1 into two
+sections in 121 Kenyan schools: in **tracked** schools by baseline score, in **non-tracked**
+schools at random. Tracking is therefore a *randomized reduction in within-class variance* —
+exactly lever **K1/K3**.
+
+> **Data.** DDK replication files; git-ignored (see `../data/ddk_data/README.md`). Regenerate
+> the tidy CSVs read here with `sims_admin/python/gaussian/ddk_analysis.py`. Nothing data-side
+> is committed.
+
+# Tracking compresses within-class variability (the manipulation)
+
+```{r d1, fig.height=3.2, fig.width=6.5}
+section %>% mutate(tracking = trk(tracking)) %>%
+  ggplot(aes(sd_base, fill = tracking)) +
+  geom_histogram(bins = 30, alpha = 0.8, position = "identity") +
+  scale_fill_manual(values = c(`non-tracked` = GREY, tracked = BLUE), name = NULL) +
+  labs(x = "within-section SD of baseline scores", y = "# sections",
+       title = "Tracking roughly halves within-class spread")
+```
+
+# Tracking raises learning — the data across quartiles, the model on average
+
+The intent-to-treat effect reproduces DDK's headline, and the gain appears at *every* baseline
+quartile (left panel) — DDK's "tracking helps across the distribution," distinguishing the
+**variance/targeting** channel (K3) from a pure remediation story that would help only the
+bottom. The IRT model robustly reproduces the **mean** effect: running it on simulated schools
+(pupils split into two sections — by ability vs. at random — each taught at its optimal pitch),
+tracked sections learn more on average (right panel), straight from the variance law (a narrower
+class is taught closer to everyone). Units differ (data SD, model logits) — sign and shape, not
+magnitude.
+
+```{r quartile-modeldata, fig.height=3.8, fig.width=9}
+itt <- results %>% filter(term == "tracking")
+sim <- map_dfr(1:300, function(s) {
+  th <- rnorm(56, rnorm(1, 0, 0.5), 1)                              # a school (between-school mean variation)
+  learn <- function(grp) { out <- numeric(length(th))
+    for (g in 1:2) { ix <- which(grp == g); out[ix] <- gain(th[ix], opt_pitch(th[ix])) }; out }
+  tibble(`non-tracked` = mean(learn(sample(rep(1:2, length.out = 56)))), tracked = mean(learn(ntile(th, 2))))
+})
+pData <- quartile %>% mutate(base_q = fct_inorder(base_q)) %>%
+  ggplot(aes(base_q, effect)) + geom_hline(yintercept = 0, linewidth = 0.3) +
+  geom_hline(yintercept = itt$coef, linetype = "dashed", color = GREY) +
+  geom_pointrange(aes(ymin = effect - 1.96*se, ymax = effect + 1.96*se), color = BLUE, size = 0.55) +
+  labs(x = "baseline quartile", y = "tracking effect on endline (SD)",
+       title = "Data: tracking helps across quartiles",
+       subtitle = sprintf("dashed = overall ITT %.3f SD (p = %.3f)", itt$coef, itt$p))
+pModel <- sim %>% pivot_longer(everything(), names_to = "assignment", values_to = "learning") %>%
+  mutate(assignment = fct_relevel(assignment, "non-tracked")) %>%
+  group_by(assignment) %>% summarise(m = mean(learning), se = sd(learning)/sqrt(n()), .groups = "drop") %>%
+  ggplot(aes(assignment, m, fill = assignment)) +
+  geom_col(width = 0.6, show.legend = FALSE) +
+  geom_errorbar(aes(ymin = m - 1.96*se, ymax = m + 1.96*se), width = 0.15) +
+  scale_fill_manual(values = c(`non-tracked` = GREY, tracked = GREEN)) +
+  labs(x = NULL, y = "mean learning (logits)",
+       title = "Model: tracking raises mean learning",
+       subtitle = "narrower classes are taught closer to everyone")
+gridExtra::grid.arrange(pData, pModel, nrow = 1, widths = c(1.25, 1))
+```
+
+**A discriminating prediction.** Model and data agree that tracking raises *mean* learning; they
+differ on *where*. The single-pitch model concentrates its gains at the **tails** — the students
+previously farthest from any one feasible pitch — and can leave a mid-quartile student (now at a
+track boundary) flat, whereas the data spread the gain fairly evenly (Q2 is largest). The
+simplest reading is that real teachers redistribute instruction *within* the narrower tracked
+range in a way one-pitch lectures do not — a clean place for within-class instructional data to
+adjudicate, rather than something to paper over.
+
+# Within-class variance, not just the peer mean, predicts learning
+
+Putting tracking, within-class variance, and the peer mean in one regression (with own
+baseline, school-clustered SEs), the **variance** coefficient carries the model's predicted
+**negative** sign, over and above the peer mean — though it is imprecise because variance is
+nearly *binary* in this design (tracked vs. not).
+
+```{r coefplot, fig.height=2.8, fig.width=7}
+results %>%
+  mutate(label = recode(term,
+           tracking = "Tracking (randomized\nvariance reduction)",
+           SDstream_std_mark = "Within-class variance\n(our channel)",
+           MEANstream_std_mark = "Peer mean\n(peer-effects channel)"),
+         label = fct_reorder(label, coef)) %>%
+  ggplot(aes(coef, label)) +
+  geom_vline(xintercept = 0, linewidth = 0.3) +
+  geom_pointrange(aes(xmin = coef - 1.96*se, xmax = coef + 1.96*se), color = BLUE) +
+  labs(x = "effect on endline (SD)", y = NULL,
+       title = "Within-class variance has the predicted (negative) sign")
+```
+
+# A note the achievement frame earns for free: class-mean persistence
+
+A section's baseline *mean* strongly predicts its endline mean (slope ≈ 0.5 in these data).
+In the **communication** version of this model a *perfectly re-centering* teacher erased that
+signal, and only an *uncertain* teacher restored it. The **achievement** frame needs no such
+fix: learning is monotone accumulation *on top of* each student's $\theta$, so the class mean
+mechanically persists under any teacher. Running the IRT model on the real section
+compositions confirms the slope is ≈ 1 by construction:
+
+```{r persist, fig.height=3.4, fig.width=6.5}
+ps <- section %>% rowwise() %>%
+  mutate(endl_model = mean(lecture(rnorm(max(n,2), mean_base, sd_base), opt_pitch(rnorm(40, mean_base, sd_base))))) %>%
+  ungroup()
+slope_data  <- coef(lm(scale(endline_z)[,1]  ~ mean_base, ps))[2]
+slope_model <- coef(lm(scale(endl_model)[,1] ~ mean_base, ps))[2]
+ps %>% transmute(mean_base, Data = scale(endline_z)[,1], `IRT model` = scale(endl_model)[,1],
+                 tracking = trk(tracking)) %>%
+  pivot_longer(c(Data, `IRT model`), names_to = "src", values_to = "y") %>%
+  ggplot(aes(mean_base, y, color = tracking)) +
+  geom_point(alpha = 0.4, size = 1) + geom_smooth(method = "lm", se = FALSE, color = "black", linewidth = 0.7) +
+  facet_wrap(~src) + scale_color_manual(values = c(`non-tracked` = GREY, tracked = RED), name = NULL) +
+  labs(x = "section's mean baseline (standardized)", y = "section's mean endline (standardized)",
+       title = "Class-mean persistence — automatic in the accumulator",
+       subtitle = sprintf("slope: data = %.2f, IRT model = %.2f", slope_data, slope_model))
+```
+
+# Summary — DDK
+
+- **Match (robust).** The randomized variance reduction (tracking) raises **mean** learning
+  ~0.14 SD (data) / +0.29 logits (model) — K3's core prediction, straight from the variance law.
+- **Discriminating prediction.** The data spread the gain across quartiles; the single-pitch
+  model concentrates it at the tails. The gap suggests real teachers redistribute instruction
+  within the narrower range — a testable refinement, not a forced match.
+- **Match (directional).** Holding own baseline and the peer mean, within-class variance
+  predicts lower learning (the targeting channel, K1), imprecise because variance is binary
+  here.
+- **Structural improvement.** Class-mean persistence — the data's dominant feature, and a
+  headache for the communication-frame teacher — falls out *for free* in the achievement
+  frame, because learning accumulates on top of baseline ability.
+- **Caveats.** Model outcomes are not in test-SD units (sign/shape, not magnitude); DDK
+  attribute part of the effect to peer effects, which the model omits; a graded
+  within-variance dose-response would need a study that varies variance continuously.

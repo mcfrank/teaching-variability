@@ -1,0 +1,233 @@
+---
+title: "Classroom variability and learning — 02. The uncertain teacher"
+subtitle: "Patterns that depend on the teacher having to assess"
+author: "Frank & Ganimian (in prep)"
+date: "`r format(Sys.Date())`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: hide
+    fig_width: 9
+    fig_height: 4
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      cache = TRUE, fig.align = "center")
+library(tidyverse); library(ggthemes)
+theme_set(theme_bw(base_size = 13) +
+          theme(strip.background = element_blank(), panel.grid = element_blank(),
+                legend.position = "bottom"))
+BLUE <- "#268bd2"; RED <- "#dc322f"; GREEN <- "#859900"; ORANGE <- "#cb4b16"; GREY <- "grey55"
+source("irt_model.R")
+set.seed(1)
+```
+
+Now the teacher does **not** know the students' $\theta_j$. It holds a prior **anchored at
+the grade level** (the curriculum default), gives a test of some difficulty, forms a posterior
+estimate of each student (EAP), and acts on it. The composition results of notebook `01` still
+hold *in principle* — but only if the teacher can *see* the composition. The patterns here are
+about **information**: when assessment is uninformative, the knowledgeable-teacher gains
+evaporate.
+
+Two levers the teacher can pull after assessing:
+
+- **Re-pitch** the whole class to its actual level (needs only the *class mean*).
+- **Regroup** by estimated ability and pitch each group (needs *individual* $\theta$).
+
+```{r ut-tests}
+tg <- rep(BSTAR, 8)                         # grade-level test (all items at b*)
+tb <- seq(BSTAR - 5, BSTAR, length.out = 8) # below-level test (spans where lagging students are)
+# realized mean learning when the teacher assesses with `test`, then re-pitches (g=1) or regroups (g)
+ut_teach <- function(theta, test, prior_sd = 1.5, g = 1) {
+  thh <- assess_class(theta, test, prior_mean = BSTAR, prior_sd = prior_sd)
+  mean(teach_class(theta, thh, n_groups = g))
+}
+```
+
+# Pattern U1 — Ignorant teachers produce bad results
+
+A teacher who teaches at the grade level regardless of who is in the room does fine when the
+class is at grade level and progressively worse as it falls behind: the lecture lands above
+where the kernel can do any work. This is the model's baseline for an LMIC classroom where
+curriculum pace is fixed and the class has fallen years behind.
+
+```{r u1-ignorant, fig.height=3.6, fig.width=6.8}
+lags <- seq(0, 4, by = 0.5)
+ign <- map_dfr(lags, function(lag) {
+  v <- replicate(60, { th <- rnorm(40, BSTAR - lag, 0.8)
+    c(`teach at grade level` = mean(gain(th, BSTAR)),
+      `teach at class level (knows level)` = mean(teach_class(th, th, 1))) }); rowMeans(v)
+}) %>% mutate(lag = lags) %>% pivot_longer(-lag, names_to = "teacher")
+ggplot(ign, aes(lag, value, color = teacher)) + geom_line(linewidth = 1) + geom_point(size = 1.6) +
+  scale_color_manual(values = c(`teach at grade level`=RED, `teach at class level (knows level)`=GREY), name = NULL) +
+  labs(x = "how far the class lags grade level (logits)", y = "mean learning",
+       title = "Teaching at grade level collapses as the class falls behind")
+```
+
+# Pattern U2 — To re-pitch a lagging class, you must assess *below* grade level
+
+Re-pitching recovers the lost learning — *if* the teacher can locate the class. But a
+**grade-level test cannot support re-pitching once the class lags far**: everyone scores near
+zero, so the test cannot say *how far* behind, and the estimate shrinks back to the grade-level
+prior (orange falls back toward the no-assessment line). A **below-level test** keeps locating
+the class, and re-pitching works throughout (green). The lever is *assess below grade level*,
+not *assess more* — Ganimian's reframing, made exact through Fisher information.
+
+```{r u2-lagsweep, fig.height=3.8, fig.width=7}
+sweep <- map_dfr(lags, function(lag) {
+  v <- replicate(50, {
+    th <- rnorm(40, BSTAR - lag, 0.8)
+    c(`pitch at grade level`            = mean(gain(th, BSTAR)),
+      `assess at grade level, re-pitch` = ut_teach(th, tg),
+      `assess below level, re-pitch`    = ut_teach(th, tb),
+      `perfect knowledge`               = mean(teach_class(th, th, 1)))
+  }); rowMeans(v)
+}) %>% mutate(lag = lags) %>% pivot_longer(-lag, names_to = "condition")
+ggplot(sweep, aes(lag, value, color = fct_reorder(condition, -value))) +
+  geom_line(linewidth = 1) + geom_point(size = 1.4) +
+  scale_color_manual(values = c("perfect knowledge"="grey45", "assess below level, re-pitch"=GREEN,
+                                "assess at grade level, re-pitch"=ORANGE, "pitch at grade level"=BLUE), name = NULL) +
+  labs(x = "how far the class lags grade level (logits)", y = "mean learning",
+       title = "Only below-level assessment lets the teacher re-pitch a lagging class")
+```
+
+# Pattern U3 — Grouping works, but only with good assessment (TaRL)
+
+At a representative lag, **re-pitching** captures most of the available gain and is *robust*:
+it needs only the class mean, which even a noisy test recovers by averaging. **Regrouping**
+*would* add more if levels were known (grey), but on noisy estimates it does not help and can
+**backfire** — mis-sorting students is worse than pitching the well-estimated class mean. This
+is exactly the TaRL lesson: grouping ("teaching at the right level") delivers *only* when paired
+with assessment good enough to sort on; assessment-without-regrouping, or regrouping on bad
+information, does little.
+
+```{r u3-levers, fig.height=3.6, fig.width=6.8}
+set.seed(2); lag <- 2
+lev <- replicate(80, {
+  th <- rnorm(40, BSTAR - lag, 0.8)
+  c(`pitch at\ngrade level`        = mean(gain(th, BSTAR)),
+    `re-pitch\n(class level)`      = ut_teach(th, tb, g = 1),
+    `+ regroup\n(noisy estimates)` = ut_teach(th, tb, g = 3),
+    `+ regroup\n(levels known)`    = mean(teach_class(th, th, n_groups = 3)))
+})
+tibble(condition = rownames(lev), learning = rowMeans(lev)) %>%
+  mutate(condition = fct_inorder(condition)) %>%
+  ggplot(aes(condition, learning, fill = condition)) +
+  geom_col(width = 0.65, show.legend = FALSE) +
+  scale_fill_manual(values = c(BLUE, GREEN, ORANGE, "grey45")) +
+  labs(x = NULL, y = "mean learning",
+       title = "Re-pitch is the robust win; grouping pays only with accurate levels")
+```
+
+# Pattern U4 — The over-anchored teacher under-reacts (the Djaker wedge)
+
+Even with a perfectly informative below-level test, a teacher who *over-trusts the curriculum*
+— a strong prior anchored at grade level — shrinks every estimate back toward $b^\*$ and so
+**under-re-pitches**. Learning falls as the anchor tightens (left), because the teacher keeps
+pitching near grade level (right) even though the class is far below it. This is the model's
+account of the Djaker over-confidence signature: teachers grade against the grade-level
+expectation rather than aggregating the failure signal into "I should teach lower," which is
+why *grade-level grading leaves instruction unchanged* while a diagnostic that overrides the
+anchor (Bangladesh-2) shifts it.
+
+```{r u4-behavioral, fig.height=3.8, fig.width=9}
+set.seed(3); lag <- 2
+psds <- c(0.3, 0.5, 0.8, 1.2, 1.8, 3.0)
+beh <- map_dfr(psds, function(psd) {
+  v <- replicate(60, {
+    th  <- rnorm(40, BSTAR - lag, 0.8)
+    thh <- assess_class(th, tb, prior_mean = BSTAR, prior_sd = psd)
+    c(learning = mean(teach_class(th, thh, 1)),
+      pitch    = opt_pitch(thh),
+      truemean = mean(th))
+  }); rowMeans(v)
+}) %>% mutate(prior_sd = psds)
+pL <- ggplot(beh, aes(prior_sd, learning)) + geom_line(color = BLUE, linewidth = 1) + geom_point(size = 2) +
+  annotate("text", x = 0.4, y = min(beh$learning), label = "over-anchored\n(overconfident)", color = RED, hjust = 0, size = 3.2) +
+  annotate("text", x = 2.8, y = max(beh$learning), label = "trusts the\nassessment", color = GREEN, hjust = 1, size = 3.2) +
+  labs(x = "prior SD around grade level  (small = strongly anchored)", y = "mean learning",
+       title = "Over-anchoring throws away the assessment")
+pR <- ggplot(beh, aes(prior_sd, pitch)) + geom_line(color = ORANGE, linewidth = 1) + geom_point(size = 2) +
+  geom_hline(aes(yintercept = BSTAR), color = RED, linetype = "dashed") +
+  geom_hline(aes(yintercept = mean(truemean)), color = GREY, linetype = "dashed") +
+  annotate("text", x = 3, y = BSTAR, label = "grade level", color = RED, hjust = 1, vjust = -0.4, size = 3.2) +
+  annotate("text", x = 3, y = mean(beh$truemean), label = "true class level", color = GREY, hjust = 1, vjust = -0.4, size = 3.2) +
+  labs(x = "prior SD around grade level  (small = strongly anchored)", y = "pitch the teacher chooses",
+       title = "...because it keeps pitching near grade level")
+gridExtra::grid.arrange(pL, pR, nrow = 1)
+```
+
+# Pattern U5 — How much to assess: a modest, target-dependent optimum
+
+Assessment is not free: time spent testing is time not spent teaching. Splitting a fixed
+budget of $B$ class periods between **assessment rounds** (each a short below-level quiz that
+sharpens the teacher's estimate) and **teaching examples** ($B-k$ of them) yields an
+**interior optimum**. With no assessment the teacher mis-targets; with too much it has no
+time left to teach. Crucially the optimum is **target-dependent**: re-pitching needs only the
+class mean and peaks almost immediately ($k\!\approx\!1$); regrouping needs to sort
+individuals, justifies *more* assessment, and overtakes re-pitching once it has it.
+
+```{r u5-crossover, fig.height=3.8, fig.width=7}
+qz <- seq(BSTAR - 6, BSTAR, length.out = 6)            # one assessment round = a 6-item below-level quiz
+ut_budget <- function(theta, B, k, g = 1, prior_sd = 2.0) {
+  if (k == 0) return(mean(lecture(theta, BSTAR, m = B) - theta))   # no assessment: pitch at grade level
+  thh <- assess_class(theta, rep(qz, k), prior_mean = BSTAR, prior_sd = prior_sd); m <- max(B - k, 1)
+  if (g == 1) return(mean(lecture(theta, opt_pitch(thh), m = m) - theta))
+  grp <- cut(rank(thh, ties.method = "first"), g, labels = FALSE)
+  mean(unlist(lapply(split(seq_along(theta), grp),
+              function(ix) lecture(theta[ix], opt_pitch(thh[ix]), m = m) - theta[ix])))
+}
+B <- 16
+cross <- map_dfr(0:10, function(k) {
+  v <- replicate(80, { lag <- runif(1, 0, 4); th <- rnorm(36, BSTAR - lag, 0.8)   # class level unknown
+    c(`re-pitch only` = ut_budget(th, B, k, 1), `re-pitch + regroup` = ut_budget(th, B, k, 3)) })
+  rowMeans(v)
+}) %>% mutate(k = 0:10) %>% pivot_longer(-k, names_to = "strategy")
+peaks <- cross %>% group_by(strategy) %>% slice_max(value, n = 1, with_ties = FALSE)
+ggplot(cross, aes(k, value, color = strategy)) + geom_line(linewidth = 1) + geom_point(size = 1.4) +
+  geom_point(data = peaks, size = 3) +
+  scale_color_manual(values = c(`re-pitch only` = BLUE, `re-pitch + regroup` = GREEN), name = NULL) +
+  scale_x_continuous(breaks = 0:10) +
+  labs(x = "assessment rounds k  (teaching examples = B - k)", y = "mean learning",
+       title = "An optimal amount of assessment — and grouping wants more of it than re-pitching")
+```
+
+The same sweep scored three different ways — total ability **growth**, **mastery** (share
+reaching near grade level), and **final mean ability** — peaks at essentially the *same* $k$.
+The optimum is a property of the teaching problem, not of any one outcome metric (an answer to
+the worry that earlier information-gain results were an artifact of the objective).
+
+```{r u5-mastery, fig.height=3.4, fig.width=7}
+metr <- map_dfr(0:10, function(k) {
+  v <- replicate(80, { lag <- runif(1, 0, 4); th <- rnorm(36, BSTAR - lag, 0.8)
+    if (k == 0) { L <- BSTAR; m <- B } else {
+      thh <- assess_class(th, rep(qz, k), prior_mean = BSTAR, prior_sd = 2.0); L <- opt_pitch(thh); m <- max(B - k, 1) }
+    thf <- lecture(th, L, m = m)
+    c(`growth` = mean(thf - th), `mastery (% near grade)` = mean(thf >= BSTAR - 1), `final mean ability` = mean(thf)) })
+  rowMeans(v)
+}) %>% mutate(k = 0:10) %>% pivot_longer(-k, names_to = "metric") %>%
+  group_by(metric) %>% mutate(value = value / max(value)) %>% ungroup()       # normalize each to its own max
+ggplot(metr, aes(k, value, color = metric)) + geom_line(linewidth = 1) +
+  scale_color_manual(values = c(`growth` = BLUE, `mastery (% near grade)` = ORANGE, `final mean ability` = GREEN), name = NULL) +
+  scale_x_continuous(breaks = 0:10) +
+  labs(x = "assessment rounds k", y = "outcome (each normalized to its own max)",
+       title = "Three different outcome metrics agree on how much to assess")
+```
+
+# Summary — uncertain teacher
+
+| Pattern | Model mechanism | Empirical anchor |
+|---|---|---|
+| **U1** Ignorant teaching fails | fixed grade-level pitch, kernel can't reach a lagging class | LMIC pace mismatch; learning crisis |
+| **U2** Assess *below* level | grade-level test has no Fisher info on lagging students | Ganimian's "test below grade"; Bangladesh-2 |
+| **U3** Grouping needs good assessment | re-pitch robust to noise; regroup fragile, can backfire | TaRL (works) vs. CCE (assess-only, null) |
+| **U4** Over-anchored teacher | strong grade-level prior shrinks estimates, under-re-pitches | Djaker over-confidence; grading ≠ re-pitching |
+| **U5** Optimal amount of assessment | interior optimum trading testing vs. teaching; grouping wants more | modest, target-dependent diagnostic dosage |
+
+The through-line: the knowledgeable teacher's composition gains (`01`) are only as good as the
+teacher's *information*, and information is gated by **test difficulty** and **the teacher's
+willingness to act on it**. Two failure modes — an uninformative test (U2) and an over-anchored
+reader of an informative one (U4) — both leave instruction stuck at grade level while the class
+falls behind.

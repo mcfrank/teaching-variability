@@ -1,0 +1,139 @@
+---
+title: "Classroom variability and learning — 01. The knowledgeable teacher"
+subtitle: "Patterns that hold when the teacher knows each student's level"
+author: "Frank & Ganimian (in prep)"
+date: "`r format(Sys.Date())`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: hide
+    fig_width: 9
+    fig_height: 4
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      cache = TRUE, fig.align = "center")
+library(tidyverse); library(ggthemes)
+theme_set(theme_bw(base_size = 13) +
+          theme(strip.background = element_blank(), panel.grid = element_blank(),
+                legend.position = "bottom"))
+BLUE <- "#268bd2"; RED <- "#dc322f"; GREEN <- "#859900"; ORANGE <- "#cb4b16"; GREY <- "grey55"
+source("irt_model.R")
+set.seed(1)
+```
+
+The **knowledgeable** teacher knows every student's ability $\theta$ and pitches optimally.
+This is the *upper bound* on what teaching can do given a class's composition — so the
+patterns here are about **composition**, not information. Each section reproduces one
+observable pattern. (Notebook `00` has the model; `02` removes the teacher's knowledge.)
+
+The engine throughout is the variance law from `00`:
+$\overline{\Delta\theta}=\alpha\,w/\sqrt{w^2+\sigma^2}$ — learning falls as within-group
+ability SD $\sigma$ rises. Everything below is that identity, dressed in policy clothes.
+
+# Pattern K1 — Variability matters more than class size
+
+Splitting a fixed population into more (hence smaller) classes does **not** help if students
+are assigned at random: each small class still spans the full ability range, so within-class
+variance — and therefore learning — barely moves. Splitting **by ability** cuts within-class
+variance and lifts learning sharply. The lever is the *spread* of each class, not its size.
+
+```{r k1-classsize, fig.height=3.8, fig.width=7}
+ks <- c(1, 2, 3, 5, 10)
+csz <- map_dfr(ks, function(k) {
+  v <- replicate(60, {
+    pop <- rnorm(200, 0, 1)
+    c(`split at random`        = mean(unlist(lapply(split_classes(pop, k, FALSE), teach_class))),
+      `split by ability (track)` = mean(unlist(lapply(split_classes(pop, k, TRUE),  teach_class))))
+  }); rowMeans(v)
+}) %>% mutate(n_classes = ks) %>% pivot_longer(-n_classes, names_to = "assignment")
+ggplot(csz, aes(n_classes, value, color = assignment)) +
+  geom_line(linewidth = 1) + geom_point(size = 2) +
+  scale_x_continuous(breaks = ks) +
+  scale_color_manual(values = c(`split at random`=GREY, `split by ability (track)`=BLUE), name = NULL) +
+  labs(x = "number of classes the population is split into (smaller = more classes)",
+       y = "mean learning per student",
+       title = "Smaller classes alone do little; reducing within-class spread does the work")
+```
+
+# Pattern K2 — Patterns of investment, and the teacher's objective
+
+*Who* gets taught depends on what the teacher is rewarded for. Under a **linear** reward
+(total ability gained), the optimum pitches to the class's modal level. Under a
+**threshold/convex** reward ("how many students reach grade level $b^\*$" — the incentive
+DDK argue real systems impose), the optimum shifts **up toward $b^\*$**: the teacher
+concentrates instruction where it pushes marginal students over the bar, and stops investing
+in those too far below it.
+
+```{r k2-objective, fig.height=3.8, fig.width=9}
+th <- rnorm(250, BSTAR - 2, 0.85)          # a class lagging grade level (b* = 3)
+Lg <- seq(-3, 5, length.out = 161)
+objs <- c(growth = "total growth (linear)", grade = "# reaching grade (threshold)", convex = "convex reward")
+curves <- map_dfr(names(objs), function(o) {
+  u0 <- utility(th, o); val <- sapply(Lg, function(L) sum(utility(lecture(th, L), o) - u0))
+  tibble(objective = objs[o], L = Lg, gain = val / max(val))   # normalized to own max
+})
+opt <- curves %>% group_by(objective) %>% slice_max(gain, n = 1, with_ties = FALSE) %>% ungroup()
+pA <- ggplot(curves, aes(L, gain, color = objective)) + geom_line(linewidth = 1) +
+  geom_vline(data = opt, aes(xintercept = L, color = objective), linetype = "dashed") +
+  geom_vline(xintercept = BSTAR, color = GREY) +
+  annotate("text", x = BSTAR, y = 0.05, label = "grade level b*", color = GREY, hjust = 1.05, size = 3.3) +
+  scale_color_manual(values = c(`total growth (linear)`=BLUE, `# reaching grade (threshold)`=RED,
+                                `convex reward`=ORANGE), name = NULL) +
+  labs(x = "lecture pitch L", y = "reward (normalized)", title = "The objective moves the optimal pitch")
+
+# teach-to-low / middle / high as fixed strategies; who benefits, by metric
+qs  <- quantile(th, c(.15, .5, .85)); names(qs) <- c("teach low", "teach middle", "teach high")
+inv <- map_dfr(names(qs), function(s) {
+  thf <- lecture(th, qs[s])
+  tibble(strategy = s,
+         `mean growth`        = mean(thf - th),
+         `% reaching grade`   = 100 * mean(thf >= BSTAR))
+}) %>% pivot_longer(-strategy, names_to = "metric") %>% mutate(strategy = fct_inorder(strategy))
+pB <- ggplot(inv, aes(strategy, value, fill = strategy)) +
+  geom_col(width = 0.7, show.legend = FALSE) + facet_wrap(~metric, scales = "free_y") +
+  scale_fill_manual(values = c(`teach low`=GREEN, `teach middle`=BLUE, `teach high`=RED)) +
+  labs(x = NULL, y = NULL, title = "Different investments, different winners")
+gridExtra::grid.arrange(pA, pB, nrow = 1, widths = c(1, 1.1))
+```
+
+Teaching to the middle maximizes *total growth*; teaching high maximizes the *count reaching
+grade level* but writes off the bottom. The model makes the equity–efficiency tradeoff a
+property of the **objective**, not of the teacher's competence — and predicts that a
+pass-rate incentive will pull instruction *up and away* from the students who lag most.
+
+# Pattern K3 — Ability grouping produces gains (and most where variance is high)
+
+Grouping a class by ability and pitching to each group raises mean learning, because it
+shrinks the within-group variance every group is taught at. The gain is **largest for the
+most heterogeneous classes** — exactly DDK's finding that tracking helped across the
+distribution, with the biggest effects where pupils were most spread out.
+
+```{r k3-grouping, fig.height=3.8, fig.width=7}
+gs <- c(1, 2, 3, 4, 6)
+grp <- map_dfr(c(`low spread (SD 0.5)`=0.5, `high spread (SD 1.2)`=1.2), function(sd) {
+  map_dfr(gs, function(g) {
+    v <- replicate(80, { cls <- rnorm(60, 0, sd); mean(teach_class(cls, cls, n_groups = g)) })
+    tibble(n_groups = g, learning = mean(v))
+  })
+}, .id = "class")
+ggplot(grp, aes(n_groups, learning, color = class)) +
+  geom_line(linewidth = 1) + geom_point(size = 2) + scale_x_continuous(breaks = gs) +
+  scale_color_manual(values = c(`low spread (SD 0.5)`=GREY, `high spread (SD 1.2)`=BLUE), name = NULL) +
+  labs(x = "number of ability groups", y = "mean learning per student",
+       title = "Tracking lifts learning — most for the most variable classes")
+```
+
+# Summary — knowledgeable teacher
+
+| Pattern | Model mechanism | Empirical anchor |
+|---|---|---|
+| **K1** Variability > class size | random split leaves $\sigma$ unchanged; ability split cuts it | class-size null results; variance predicts growth |
+| **K2** Investment / objective | optimal pitch shifts toward $b^\*$ as reward gets convex | DDK convex-incentive argument; equity vs. pass-rate |
+| **K3** Grouping gains | tracking cuts within-group $\sigma$, most when spread is high | DDK tracking gains across the distribution |
+
+All three are the variance law $\overline{\Delta\theta}=\alpha w/\sqrt{w^2+\sigma^2}$ seen
+from different angles. They are an **upper bound**: they assume the teacher *knows* who is
+where. Notebook `02` asks what survives when the teacher has to find out.

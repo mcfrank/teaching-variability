@@ -1,0 +1,272 @@
+\documentclass[aspectratio=169,11pt]{beamer}
+
+% ---- clean, dependency-free look ----
+\usetheme{default}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{footline}[frame number]
+\setbeamertemplate{itemize items}[circle]
+\usepackage{booktabs}
+\usepackage[T1]{fontenc}
+\definecolor{myblue}{HTML}{268BD2}
+\definecolor{myred}{HTML}{DC322F}
+\definecolor{mygrey}{HTML}{586E75}
+\setbeamercolor{structure}{fg=myblue}
+\setbeamercolor{frametitle}{fg=mygrey}
+\setbeamerfont{frametitle}{series=\bfseries}
+\setbeamerfont{title}{series=\bfseries}
+\setbeamercolor{title}{fg=mygrey}
+\setbeamertemplate{frametitle}{\vspace{0.4em}\insertframetitle\par}
+\newcommand{\dkl}{D_{\mathrm{KL}}}
+\newcommand{\N}{\mathcal{N}}
+\newcommand{\fig}[2][height=0.66\textheight]{\begin{center}\includegraphics[#1]{figs/#2}\end{center}}
+\newcommand{\src}[1]{{\footnotesize\color{mygrey}#1}}
+
+% section divider pages
+\AtBeginSection[]{\begin{frame}\centering\vfill
+  {\usebeamerfont{title}\usebeamercolor[fg]{structure}\Large\insertsectionhead}\vfill\end{frame}}
+
+\title{The uncertain teacher}
+\subtitle{Modeling classroom teaching as communication to a variable, unseen audience}
+\author{Michael C. Frank}
+\date{}
+
+\begin{document}
+
+\begin{frame}\titlepage\end{frame}
+
+% ---------------------------------------------------------------- roadmap
+\begin{frame}{The argument in one slide}
+\begin{itemize}\setlength\itemsep{0.6em}
+  \item Teaching is \textbf{communication to an audience that learns differently} --- students bring
+        different prior knowledge, so one lesson cannot fit everyone.
+  \item The classic result (Zhu et al.\ 2017): \emph{variability} between students limits learning.
+        Our addition: the teacher \textbf{cannot see} that variability and must \emph{assess} to find it.
+  \item We build a model of this \textbf{uncertain teacher}, and show one mechanism accounts for
+        three otherwise-disparate empirical findings.
+\end{itemize}
+\vspace{0.6em}
+\begin{center}\small
+teachers are near-blind to their students \;$\rightarrow$\; a model of the uncertain teacher
+\;$\rightarrow$\; it explains \emph{when} assessment and tracking help.
+\end{center}
+\end{frame}
+
+% ================================================================ PART I
+\section{The model}
+
+\begin{frame}{The teaching game}
+A teacher wants a class of students $S=\{s_1,\dots,s_n\}$ to learn a target concept $C$.
+\begin{itemize}\setlength\itemsep{0.5em}
+  \item Each student is a \textbf{Bayesian learner} with a prior belief about $C$.
+  \item The teacher shows \textbf{examples} $E$; every student updates to a posterior.
+  \item We score teaching by \textbf{information gain} --- the total reduction in divergence from
+        the target, summed over the class:
+        \[ \mathrm{IG}(E)=\sum_{s\in S}\Big[\dkl\!\big(C\,\Vert\,s\big)-\dkl\!\big(C\,\Vert\,s{+}E\big)\Big]. \]
+\end{itemize}
+\vspace{0.3em}
+\src{The teacher chooses examples to maximize this. When it does not know the students, it can
+spend time on \emph{assessments} to find out --- trading teaching time for knowledge.}
+\end{frame}
+
+\begin{frame}{A class is a distribution of beliefs}
+\begin{columns}
+\begin{column}{0.56\textwidth}\fig[width=\textwidth]{belief.pdf}\end{column}
+\begin{column}{0.44\textwidth}
+\textbf{Gaussian instantiation} (continuous quantity $\mu^*$, e.g.\ a test-score level):
+\begin{itemize}\setlength\itemsep{0.4em}
+  \item Student prior: $s_j=\N(m_{0j},\,1/\lambda_0)$
+  \item Target: $C=\N(m_T,\,1/\lambda_T)$
+  \item Students differ in their prior mean $m_{0j}$ --- this \textbf{variability} is the whole problem.
+\end{itemize}
+\end{column}
+\end{columns}
+\end{frame}
+
+\begin{frame}{Learning from an example --- and why a class is hard}
+\fig[height=0.52\textheight]{demo.pdf}
+\vspace{-0.2em}
+By Gaussian conjugacy, after $m$ examples with mean $\bar x$:
+\(\;\lambda_n=\lambda_0+m\tau,\qquad m_n=\dfrac{\lambda_0 m_0+m\tau\,\bar x}{\lambda_n}.\)
+\src{\\The \emph{same} upward example helps a student who starts low and \emph{hurts} one who starts high.}
+\end{frame}
+
+\begin{frame}{One lecture, many students}
+\fig[height=0.5\textheight]{lecture.pdf}
+\begin{itemize}\setlength\itemsep{0.3em}
+  \item The posterior depends on the examples only through their mean $\bar x$ --- a whole lecture is
+        \textbf{one number}, and summed IG is \emph{quadratic} in $\bar x$.
+  \item So the optimal lecture is \textbf{closed-form}: it drives the \emph{class mean} posterior to the
+        target. The average student is served; the tails are not.
+\end{itemize}
+\end{frame}
+
+\begin{frame}{Variability persists through teaching}
+\begin{columns}
+\begin{column}{0.5\textwidth}\fig[width=\textwidth]{variance.pdf}\end{column}
+\begin{column}{0.5\textwidth}
+\textbf{Claim 1: variance limits learning.}
+\begin{itemize}\setlength\itemsep{0.5em}
+  \item Even the \emph{best possible} lecture shrinks the spread of student understanding only by a
+        fixed factor $\lambda_0/\lambda_n$.
+  \item A class that starts varied \textbf{ends varied}, no matter how well you teach.
+  \item The only ways out: make the class less varied (\textbf{tracking}) or learn who is where
+        (\textbf{assessment}).
+\end{itemize}
+\end{column}
+\end{columns}
+\end{frame}
+
+\begin{frame}{The uncertain teacher}
+\fig[height=0.42\textheight]{uncertain.pdf}
+\begin{columns}
+\begin{column}{0.5\textwidth}
+\textbf{Claim 2:} a teacher who does not know the priors estimates them by \textbf{shrinkage}:
+\[ \hat m_{0}=w\,(\text{student signal})+(1-w)\,\bar m_0,\quad w=\tfrac{k}{k+1} \]
+after $k$ assessments.
+\end{column}
+\begin{column}{0.5\textwidth}
+With no data the estimate is the class mean (``everyone is average''); assessment de-biases it
+gradually. The \textbf{slope} of estimate-vs-truth reads out how much the teacher knows.
+\end{column}
+\end{columns}
+\end{frame}
+
+\begin{frame}{The same logic in the original (coin-flip) model}
+\fig[height=0.6\textheight]{coin_parallel.pdf}
+\src{The coin/Beta--Bernoulli game (teach a coin's weight) and the Gaussian game give the same
+qualitative picture --- the results are not an artifact of the concept being taught.}
+\end{frame}
+
+% ================================================================ PART II
+\section{Claims, and how we test them}
+
+\begin{frame}{What the model claims --- and what tests each}
+\small
+\begin{center}
+\begin{tabular}{@{}p{0.55\textwidth} p{0.4\textwidth}@{}}
+\toprule
+\textbf{Model claim / assumption} & \textbf{Tested against} \\
+\midrule
+Variability limits learning            & Simulation: tracking $\gg$ class size \\
+Class size is the \emph{wrong} variable & Simulation (Fig.\ ``class size'') \\
+Teachers are uncertain about students  & \textbf{Djaker} estimates (slope $\approx 0$) \\
+Their error compresses to the class mean & \textbf{Djaker} bias by tercile \\
+Assessment helps \emph{only if you regroup} & Simulation + \textbf{TaRL} RCT (CCE null) \\
+Reducing within-class variance helps all & \textbf{DDK} tracking RCT \\
+Classes differ in average level         & \textbf{Djaker} ICC \\
+\bottomrule
+\end{tabular}
+\end{center}
+\vspace{0.4em}
+\src{Three field/observational datasets, one mechanism. The claims are \emph{unified}, not causally fit.}
+\end{frame}
+
+\begin{frame}{Variance, not class size, is the lever}
+\fig[height=0.6\textheight]{fig2.pdf}
+\src{Reducing class size \emph{alone} barely helps (left). Grouping students by ability --- which
+lowers within-class variance --- helps a lot (right), most for the least-extreme concepts.}
+\end{frame}
+
+\begin{frame}{Assessment unlocks grouping}
+\begin{columns}
+\begin{column}{0.55\textwidth}\fig[width=\textwidth]{fig1.pdf}\end{column}
+\begin{column}{0.45\textwidth}
+\begin{itemize}\setlength\itemsep{0.5em}
+  \item A \textbf{perfect} teacher gains nothing from assessment (dotted).
+  \item An \textbf{uncertain} teacher must assess to group --- a few assessments unlock most of the
+        tracking benefit, then teaching time runs out (dots = optimum).
+  \item Assessment is valuable \emph{only because} it enables regrouping.
+\end{itemize}
+\end{column}
+\end{columns}
+\end{frame}
+
+% ================================================================ PART III
+\section{The model vs.\ the data}
+
+\begin{frame}{Teachers really are uncertain \hfill \src{Djaker, Ganimian \& Sabarwal 2024}}
+\fig[height=0.58\textheight]{djaker_a1.pdf}
+\src{Teachers' estimates of their own students' scores barely track the truth (slope $0.05$--$0.09$).
+In the model that is an effective $k\!\approx\!0.05$--$0.1$ assessments --- the uncertain teacher's
+near-zero-information starting point.}
+\end{frame}
+
+\begin{frame}{The error is the model's compression \hfill \src{Djaker et al.\ 2024}}
+\begin{columns}
+\begin{column}{0.58\textwidth}\fig[width=\textwidth]{djaker_a3.pdf}\end{column}
+\begin{column}{0.42\textwidth}
+The model predicts a \textbf{shape}: shrinkage toward the class mean \textbf{overestimates low}
+students and \textbf{underestimates high} ones.
+\\[0.4em]
+The data show exactly this; the model's shrinkage (open points) reproduces it. The residual is a
+subject-level \emph{optimism} offset the mean-preserving model misses.
+\end{column}
+\end{columns}
+\end{frame}
+
+\begin{frame}{\ldots but teachers are \emph{confidently} wrong \hfill \src{a model--data divergence}}
+\begin{columns}
+\begin{column}{0.55\textwidth}\fig[width=\textwidth]{djaker_a2.pdf}\end{column}
+\begin{column}{0.45\textwidth}
+A \textbf{rational} teacher this uncertain would compress to the class mean --- barely
+differentiating students.
+\\[0.4em]
+Real teachers' estimates are nearly as spread as reality, but that spread is \textbf{$\sim$99\%
+noise}. They are not rationally uncertain; they are \textbf{overconfident}.
+\\[0.4em]
+\src{This behavioral wedge is \emph{why} external diagnostics help: teachers will not self-correct.}
+\end{column}
+\end{columns}
+\end{frame}
+
+\begin{frame}{Assessment pays only if you act on it \hfill \src{Banerjee et al.\ 2016}}
+\fig[height=0.56\textheight]{tarl.pdf}
+\src{The model and the Haryana field RCT agree: ``assess only'' (CCE) is nearly flat; ``assess $+$ regroup''
+(TaRL) towers over it. Regrouping is where the learning comes from. (Magnitudes are not comparable;
+the \emph{pattern} is the model's signature prediction.)}
+\end{frame}
+
+\begin{frame}{Reducing variability helps everyone \hfill \src{Duflo, Dupas \& Kremer 2011, Kenya}}
+\begin{columns}
+\begin{column}{0.55\textwidth}\fig[width=\textwidth]{ddk.pdf}\end{column}
+\begin{column}{0.45\textwidth}
+Tracking randomly \emph{halved} within-class variance.
+\\[0.4em]
+As the model predicts, learning rose \textbf{across the whole distribution} --- not just at the top
+or bottom --- because a less-varied class lets one teacher serve everyone better.
+\\[0.4em]
+\src{And within-class variance (not the peer mean) predicts learning, with the model's sign.}
+\end{column}
+\end{columns}
+\end{frame}
+
+% ================================================================ PART IV
+\section{Taking stock}
+
+\begin{frame}{Where the model and the data diverge}
+\begin{itemize}\setlength\itemsep{0.55em}
+  \item \textbf{Overconfidence.} The model's teacher is \emph{rationally} uncertain; real teachers are
+        confidently wrong (Djaker). A natural next addition: an estimate-noise term.
+  \item \textbf{Optimism offset.} Mean-preserving shrinkage misses a subject-level level shift.
+  \item \textbf{Retrodiction, not fit.} We reproduce the \emph{sign and shape} (TaRL, DDK) and the
+        \emph{estimation moments} (Djaker) --- not calibrated causal magnitudes.
+  \item \textbf{Still abstracted.} No peer effects, no content structure, one mechanism among many.
+\end{itemize}
+\end{frame}
+
+\begin{frame}{Summary}
+\begin{itemize}\setlength\itemsep{0.55em}
+  \item Teaching is communication to an audience the teacher \textbf{can't fully see}; the teacher's
+        uncertainty about \textbf{student variability} is the binding constraint.
+  \item One model of the \textbf{uncertain teacher} unifies:
+  \begin{itemize}
+    \item teachers are near-blind to their students, and overconfident \src{(Djaker)};
+    \item assessment helps only when you act on it --- regroup \src{(TaRL)};
+    \item reducing within-class variance helps everyone \src{(DDK)}.
+  \end{itemize}
+  \item Policy reading: \textbf{give teachers diagnostics, and make them act} --- class size is the
+        wrong lever; variability, and seeing it, is the right one.
+\end{itemize}
+\end{frame}
+
+\end{document}

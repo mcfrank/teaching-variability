@@ -1,0 +1,255 @@
+---
+title: "Linking the teaching model to classroom data (and a mastery metric)"
+author: "Generated analysis — separate from the paper draft"
+date: "`r format(Sys.Date())`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: hide
+    fig_width: 9
+    fig_height: 4
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      cache = TRUE, fig.align = "center")
+library(tidyverse)
+library(ggthemes)
+theme_set(theme_bw() +
+            theme(strip.background = element_blank(), panel.grid = element_blank()))
+
+SIG_EST_CSV <- "../sims_admin/python/gaussian/sig_est_actual.csv"
+SIG_VAL_CSV <- "../sims_admin/python/gaussian/sig_assess_value.csv"
+SIG_IM_CSV  <- "../sims_admin/python/gaussian/sig_ig_mastery.csv"
+SIG_TARL_CSV <- "../sims_admin/python/gaussian/sig_tarl.csv"
+```
+
+This companion notebook asks whether the schematic teaching model's *mechanisms* leave
+testable fingerprints in real classroom data, and re-scores its conclusions with a
+test-score-like outcome. The model itself (and the coin-vs-Gaussian comparison) lives in
+`teaching_comparison.Rmd`; here we use the Gaussian version throughout, because its
+continuous, test-score-like scale matches the empirical data.
+
+The motivation is the empirical literature on learning variability in low- and
+middle-income countries — in particular the synthesis by Alejandro Ganimian (Jacobs
+Foundation, 2026) and the studies it draws on (Djaker, Ganimian et al.; Muralidharan,
+Singh & Ganimian 2019). Strikingly, that work reads almost slide-for-slide as an
+empirical instantiation of the model's moving parts:
+
+| Empirical finding (Ganimian deck) | Model component |
+|---|---|
+| LMIC classes are large (≈40 vs 14 pupil:teacher) | the class-size axis |
+| Students vary widely in preparation; the gap to curricular expectation grows with grade (slides 4–6) | heterogeneity of student priors — the variance that limits learning |
+| Teachers explain ~5% of test-score variance; can't estimate within-class spread (slide 7) | the **uncertain teacher** |
+| Teacher estimates compress toward the mean (slide 8) | Bayesian shrinkage in the teacher's estimate |
+| Few teacher–student interactions, fewer with low achievers (slide 9) | assessment is scarce and unevenly spent |
+| Diagnostic-feedback reports raise achievement, most for the mis-served (slides 12–14) | **assessment unlocks targeting/grouping** |
+
+The panels below are generated from the model and are formatted so that the corresponding
+empirical data can be plotted on the same axes in a future, data-grounded version
+(see *Next steps*). All use the example regime target = .6, 5 teachers.
+
+# Signature 1 — teachers' estimates compress toward the class mean
+
+The model teacher estimates a student's level by **empirical-Bayes shrinkage**: it starts
+from a prior centered on the class mean (with strength equal to the spread of the student
+population) and updates it with the noisy assessment data. With no data the estimate *is*
+the class mean (the teacher "assumes everyone is average"); as assessments accumulate, the
+data overwhelm the prior and the estimate de-biases toward the truth. The signature of
+this is a regression line whose **slope rises gradually from 0 toward 1** — exactly
+slope = k/(k+1) after k assessments — rather than snapping to the diagonal at once.
+
+```{r sig-est, fig.height=3.4, fig.width=9}
+est <- read_csv(SIG_EST_CSV) %>%
+  filter(numAssessments %in% c(0,1,2,4,8)) %>%
+  mutate(facet = paste0(numAssessments, " assessment", ifelse(numAssessments==1,"","s")))
+slp <- est %>% group_by(facet) %>%
+  summarise(slope = ifelse(sd(estimated) < 1e-9, 0, coef(lm(estimated ~ actual))[2]),
+            .groups = "drop")
+ggplot(est, aes(actual, estimated)) +
+  geom_abline(slope = 1, intercept = 0, color = "grey55") +
+  geom_point(alpha = 0.08, size = 0.5, color = "#268bd2") +
+  geom_smooth(method = "lm", se = FALSE, color = "#dc322f", linewidth = 0.7) +
+  geom_text(data = slp, aes(x = 0.05, y = 0.92, label = sprintf("slope = %.2f", slope)),
+            hjust = 0, size = 3) +
+  facet_wrap(~facet, nrow = 1) +
+  coord_equal(xlim = c(0,1), ylim = c(0,1)) +
+  labs(x = "student's true level", y = "teacher's estimate")
+```
+
+The flat line at 0 assessments is the "teachers explain ~0–5% of test-score variance"
+finding (Ganimian slide 7); the shallow-but-rising slopes after that are the **compression
+toward the class mean** — overestimating low students and underestimating high ones — that
+Ganimian slide 8 documents as a persistent bias. We can plot that bias directly, as the
+slide does, by tercile of true level:
+
+```{r sig-bias, fig.height=3.4, fig.width=6.5}
+read_csv(SIG_EST_CSV) %>%
+  filter(numAssessments %in% c(0,1,2,4)) %>%
+  group_by(numAssessments) %>%
+  mutate(tercile = cut(actual, quantile(actual, c(0,1/3,2/3,1)),
+                       include.lowest = TRUE, labels = c("low","middle","high"))) %>%
+  group_by(numAssessments, tercile) %>%
+  summarise(bias = mean(estimated - actual), .groups = "drop") %>%
+  ggplot(aes(tercile, bias, fill = factor(numAssessments))) +
+  geom_col(position = "dodge") +
+  geom_hline(yintercept = 0, linewidth = 0.3) +
+  scale_fill_viridis_d(name = "# assessments", option = "D", end = 0.9) +
+  labs(x = "student's true level (tercile)",
+       y = "teacher's bias\n(estimated − actual)")
+```
+
+Low achievers are overestimated (positive bias) and high achievers underestimated
+(negative bias), and the bias shrinks toward zero as assessment accumulates — the gradual
+de-biasing the slope plot shows from the other side. (Note this compression is *bias*, not
+just noise: the prior pulls every estimate toward the class mean until data overrule it.)
+The assessment's *informativeness* is a separate, explicit parameter, calibrated so the
+teacher's R²(estimate, true level) tracks the coin model (≈ 0.52 / 0.68 / 0.80 over the
+first assessments vs the coin's 0.46 / 0.63 / 0.72); its effect on how much assessment is
+optimal is swept in `teaching_comparison.Rmd`.
+
+# Signature 2 — the value of knowing students falls on those it is most wrong about
+
+Giving the teacher accurate information about student levels (a diagnostic report,
+*without* spending teaching time — as in the feedback RCTs) raises learning, but not
+evenly: the gain concentrates on the students the uninformed teacher mis-serves — the
+tails of the distribution — while students near the class mean (whom the default guess
+already fits) gain little.
+
+```{r sig-value, fig.height=3.4, fig.width=6.5}
+val <- read_csv(SIG_VAL_CSV)
+val %>%
+  mutate(level_bin = cut(actual, seq(0,1,0.1))) %>%
+  group_by(level_bin) %>%
+  summarise(mid = mean(actual), value = mean(assess_value),
+            se = sd(assess_value)/sqrt(n()), .groups="drop") %>%
+  ggplot(aes(mid, value)) +
+  geom_vline(xintercept = 0.6, linetype = "dashed", color = "#dc322f") +
+  geom_line(color = "#268bd2") +
+  geom_pointrange(aes(ymin = value-2*se, ymax = value+2*se), color = "#268bd2") +
+  labs(x = "student's true level (dashed = target concept)",
+       y = "gain from diagnostic information\n(reduction in squared error)")
+```
+
+The U-shape says diagnostic information is worth most for students far from the class
+average. When the curriculum target sits *above* most students (the typical case in
+these settings — slides 5–6), that far-from-average mass is predominantly the low
+achievers, which is exactly where the measured estimation gaps and diagnostic-feedback
+effects are largest (slides 8, 14).
+
+# Signature 3 — the conclusions survive a "mastery" metric
+
+A standing reviewer concern is that information gain (nats) is abstract. So we re-score
+the assessment tradeoff three ways — information gain, reduction in squared error, and
+**mastery** (the fraction of students whose belief ends within ε = 0.1 of the concept, a
+test-score-like measure).
+
+```{r sig-mastery, fig.height=3.6, fig.width=9}
+im <- read_csv(SIG_IM_CSV) %>%
+  filter(simType %in% c("sortedUncertainTeachers","unsortedUncertainTeachers")) %>%
+  mutate(grouping = ifelse(str_detect(simType,"unsorted"),"random","by ability")) %>%
+  pivot_longer(c(IG, sqerr_reduction, mastery), names_to = "metric") %>%
+  mutate(metric = recode(metric, IG = "Information gain (nats)",
+                         sqerr_reduction = "Squared-error reduction",
+                         mastery = "Mastery (frac. within ε)"),
+         metric = fct_relevel(metric, "Information gain (nats)", "Squared-error reduction"))
+peaks <- im %>% group_by(metric, grouping) %>% slice_max(value, n=1, with_ties=FALSE)
+ggplot(im, aes(numAssessments, value, color = grouping)) +
+  geom_line() + geom_point(data = peaks, size = 3) +
+  facet_wrap(~metric, scales = "free_y") +
+  scale_color_solarized(name = "Grouping") +
+  labs(x = "number of assessments", y = NULL) +
+  theme(legend.position = "bottom")
+```
+
+All three metrics tell the same story: ability grouping beats random assignment, and the
+uncertain teacher's optimum is a small number of assessments (the peaks fall at ~4–5).
+Across the full set of conditions information gain correlates with the mastery metric at
+r ≈ 0.94 and with squared-error reduction at r ≈ 0.97 — so the model's IG-based
+conclusions are not an artifact of the information-theoretic scale.
+
+# A causal test — assessment helps only when it is used to regroup
+
+The signatures above are descriptive. The cleanest *causal* test comes from the randomized
+evaluations of "Teaching at the Right Level" (TaRL / Pratham's CAMaL) in India — Banerjee,
+Banerji, Berry, Duflo, Kannan, Mukerji, Shotland & Walton (2016). The study's stated active
+ingredients are exactly the model's two levers: **(1) group children by initial learning
+level, and (2) teach to that level.**
+
+The model makes a sharp prediction that distinguishes it from prior machine-teaching work
+(which assumed teachers already know their students): the value of assessment is
+*instrumental* — it raises learning only when used to **regroup**, and does little on its
+own. The Haryana RCT tests this directly. It crossed TaRL with **CCE** (Continuous and
+Comprehensive Evaluation — training teachers to continuously assess students and give
+detailed feedback, but *without* regrouping). The result:
+
+- **CCE alone (assess, no regroup): no detectable effect.**
+- **TaRL (assess + regroup + teach to level): +0.15 SD** in Haryana, **+0.6–0.7 SD** in the
+  Uttar Pradesh learning camps.
+- The mediator is visible in the process data: where the program was run with the same
+  training and materials but classes were **not** regrouped by level (Bihar, Uttarakhand;
+  ≤10% of classes regrouped), there was **no effect**; where ~90% of classes were regrouped
+  (Haryana, UP), the effects appeared.
+
+Our model reproduces this ordering. Holding the amount of assessment fixed (so the only
+difference is whether the teacher *acts* on it by regrouping), assessment without
+regrouping adds almost nothing over business-as-usual, while assessment with regrouping
+adds an order of magnitude more:
+
+```{r tarl, fig.height=3.6, fig.width=8.5}
+model <- read_csv(SIG_TARL_CSV) %>%
+  mutate(condition = factor(condition, levels = c(
+    "Business as usual\n(control)", "Assess only\n(CCE)", "Assess + regroup\n(TaRL)"))) %>%
+  arrange(condition) %>%
+  mutate(value = learning - learning[1],      # gain over business-as-usual
+         source = "Model (Δ learning vs. control)")
+
+# Effect sizes from Banerjee et al. (2016), Table 3 (Haryana TaRL; CCE null).
+field <- tibble(
+  condition = factor(c("Business as usual\n(control)", "Assess only\n(CCE)",
+                       "Assess + regroup\n(TaRL)"),
+                     levels = levels(model$condition)),
+  value = c(0, 0, 0.154),
+  source = "TaRL field RCT (SD vs. control)")
+
+bind_rows(select(model, condition, value, source), field) %>%
+  ggplot(aes(condition, value, fill = condition)) +
+  geom_col(width = 0.65, show.legend = FALSE) +
+  geom_hline(yintercept = 0, linewidth = 0.3) +
+  facet_wrap(~source, scales = "free_y") +
+  scale_fill_manual(values = c("grey70", "#268bd2", "#dc322f")) +
+  labs(x = NULL, y = "gain over business-as-usual")
+```
+
+In both the model and the field, the "assess only" bar is essentially flat and the
+"assess + regroup" bar towers over it: **regrouping is where the learning comes from.**
+(The magnitudes are not comparable — the model is in squared-error-reduction units, the
+field in test-score SDs — but the *pattern* is the model's signature prediction, now
+backed by experimental variation.) This, together with the teacher-perception evidence
+above, validates the full chain the model formalizes: heterogeneity limits learning →
+teachers are uncertain about it → assessment **plus regrouping** converts that into gains.
+
+A caveat on what is *not* tested here: across the TaRL sites the within-class baseline
+*variance* is similar (the cross-site effect differences track mean distance-from-curriculum
+and control-group quality, which are confounded), so these experiments speak to the
+*grouping mechanism*, not to the model's variance-scaling prediction. That prediction needs
+within-study, school-level variation — see *Next steps*.
+
+# Next steps — toward a data-grounded version
+
+These are model fingerprints, not yet fits to data. Two concrete directions:
+
+- **Overlay the matching empirical panels.** Signatures 1–2 are drawn on the same axes as
+  Ganimian's estimated-vs-actual (slides 7–8) and effect-by-level (slides 8, 14) figures;
+  with the underlying data (Bangladesh diagnostic-feedback studies; Djaker, Ganimian et
+  al.) they could be plotted together — a collaboration would unlock this directly.
+- **Fit the parametric prediction.** The model predicts mean learning ≈ A − B·(within-class
+  variance of student levels). The cleanest public test is the Duflo, Dupas & Kremer
+  (2011) Kenya tracking experiment, which randomized ability grouping and recorded
+  baseline scores (→ within-class variance) and outcomes.
+
+**Caveat.** The model is a theory of *one* factor (variability/sampling); real outcomes
+are also shaped by SES, teacher skill, peer effects, and discipline. The honest claim is
+that the model's mechanisms have empirical signatures and predict the *form* of the
+variability–outcome relationship — not that it is validated for policy.

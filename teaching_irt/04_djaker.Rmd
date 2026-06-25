@@ -1,0 +1,158 @@
+---
+title: "Classroom variability and learning — 04. Teachers' estimates (Djaker, Ganimian & Sabarwal 2024)"
+subtitle: "The uncertain teacher, against measured teacher beliefs"
+author: "Frank & Ganimian (in prep)"
+date: "`r format(Sys.Date())`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: hide
+    fig_width: 9
+    fig_height: 4
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      cache = TRUE, fig.align = "center")
+library(tidyverse); library(ggthemes)
+theme_set(theme_bw(base_size = 13) +
+          theme(strip.background = element_blank(), panel.grid = element_blank(),
+                legend.position = "bottom"))
+BLUE <- "#268bd2"; RED <- "#dc322f"; GREEN <- "#859900"; ORANGE <- "#cb4b16"; GREY <- "grey55"
+source("irt_model.R")
+set.seed(1)
+
+DJ <- "../data/djaker_data"   # tidy CSVs from sims_admin/python/gaussian/djaker_analysis.py (git-ignored data)
+dyads   <- read_csv(file.path(DJ, "djaker_dyads.csv"))
+summ    <- read_csv(file.path(DJ, "djaker_summary.csv"))
+tercile <- read_csv(file.path(DJ, "djaker_tercile.csv"))
+```
+
+The **uncertain teacher** (notebook `02`) does not know its students and must assess. Djaker,
+Ganimian & Sabarwal (2024) measured exactly that, comparing teachers' **estimates** of their
+students' scores to the **actual** scores (Bangladesh; 403 teachers, full class rosters of
+actual scores plus the teacher's estimate of 3 students each, math and Bangla). This notebook
+confronts the model's assessment predictions — **U2** (an uninformative test compresses
+estimates) and **U4** (the over-anchored teacher) — with those data.
+
+> **Data.** By request from A. Ganimian; not redistributable — raw file and tidy CSVs are
+> git-ignored (see `../data/djaker_data/README.md`). Regenerate with
+> `sims_admin/python/gaussian/djaker_analysis.py`.
+
+# Teachers sit at the near-zero-information end (U2)
+
+In the model, the slope of estimated on actual scores reads out how much student-specific
+information the teacher has: an *uninformative* (grade-level) test leaves the estimate pinned
+near the class anchor, slope ≈ 0 (the compression of notebook `00`/U2). The data show exactly
+that — a slope of **0.05–0.09** ($R^2\!\approx\!0.01$). The right panel runs the IRT uncertain
+teacher with a **grade-level test** on a simulated class: it reproduces the near-flat,
+compressed estimate–truth relation.
+
+```{r a1-modeldata, fig.height=4, fig.width=9}
+lab <- summ %>% mutate(txt = sprintf("slope = %.2f  (R² = %.2f)", slope_w, r2))
+pData <- ggplot(dyads, aes(actual, estimated)) +
+  geom_abline(slope = 1, intercept = 0, color = GREY) +
+  geom_point(alpha = 0.16, size = 0.7, color = BLUE, position = position_jitter(1, 1)) +
+  geom_smooth(method = "lm", se = FALSE, color = RED, linewidth = 0.8) +
+  geom_text(data = lab, aes(x = 3, y = 96, label = txt), hjust = 0, vjust = 1, size = 3) +
+  facet_wrap(~subject) + coord_equal(xlim = c(0, 100), ylim = c(0, 100)) +
+  labs(x = "student's actual score (% correct)", y = "teacher's estimate", title = "Data: estimates barely track achievement")
+
+# IRT model: a deeply-lagging class (years below the grade-level expectation the teacher judges
+# against), assessed with a GRADE-LEVEL test -> the test is information-blind, estimates compress
+thp <- rnorm(500, BSTAR - 5, 1.3); grade_test <- rep(BSTAR, 6)
+est <- assess_class(thp, grade_test, prior_mean = BSTAR, prior_sd = 2)
+sl  <- coef(lm(est ~ thp))[2]
+pModel <- tibble(theta = thp, est = est) %>%
+  ggplot(aes(theta, est)) + geom_abline(slope = 1, color = GREY) +
+  geom_point(alpha = 0.16, size = 0.7, color = GREEN) +
+  geom_smooth(method = "lm", se = FALSE, color = RED, linewidth = 0.8) +
+  annotate("text", x = -1.2, y = 4.2, label = sprintf("slope = %.2f", sl), hjust = 0, size = 3) +
+  coord_equal() +
+  labs(x = "true ability (logits)", y = "estimated ability",
+       title = "IRT model: grade-level test -> compression")
+gridExtra::grid.arrange(pData, pModel, nrow = 1, widths = c(1.5, 1))
+```
+
+# The bias is the model's compression toward the class mean (U2 / Signature 1)
+
+Shrinkage toward the class anchor **overestimates low students and underestimates high ones**,
+by $(1-w)$ times their distance from the class mean. The data show this tercile pattern; the
+model's class-mean shrinkage at the fitted slope (open points) reproduces it, while the data
+add a subject-level **optimism offset** (math runs high, Bangla low) that mean-preserving
+shrinkage does not capture.
+
+```{r a3, fig.height=3.4, fig.width=7}
+tercile %>%
+  pivot_longer(c(data_bias, model_bias), names_to = "src", values_to = "bias") %>%
+  mutate(src = recode(src, data_bias = "data", model_bias = "model (shrinkage at fitted slope)"),
+         terc = factor(tercile, labels = c("low", "middle", "high"))) %>%
+  ggplot(aes(terc, bias, fill = subject, group = interaction(subject, src))) +
+  geom_col(position = position_dodge(0.8), width = 0.7, data = . %>% filter(src == "data")) +
+  geom_point(data = . %>% filter(src != "data"), aes(color = subject),
+             position = position_dodge(0.8), size = 2.4, shape = 21, fill = "white", show.legend = FALSE) +
+  geom_hline(yintercept = 0, linewidth = 0.3) +
+  scale_fill_solarized() + scale_color_solarized() +
+  labs(x = "student's within-class tercile", y = "teacher's bias (estimated − actual)",
+       title = "Overestimate low, underestimate high — the model's compression",
+       subtitle = "bars = data; open points = model class-mean shrinkage")
+```
+
+# The overconfidence wedge: this is U4 in the data
+
+Here model and data **instructively diverge — and that divergence is exactly pattern U4**. A
+*rationally* uncertain teacher (slope ≈ 0.07) would barely differentiate students: its
+estimates would have spread only ≈ $w\times\mathrm{SD}(\text{actual})$, compressing toward the
+class mean. Real teachers instead produce estimates almost as spread-out as reality — but that
+spread is **~99% noise**, uncorrelated with achievement ($R^2\!\approx\!0.01$). They are not
+*rationally* uncertain (which would mean teaching to the class mean); they are **confidently
+wrong** — the **over-anchored teacher of U4**, who trusts an internal (grade-level-anchored)
+read instead of the assessment, and so never self-corrects. This is precisely why an external
+diagnostic that *overrides* the anchor (Bangladesh-2) changes instruction when ordinary
+grade-level grading does not.
+
+```{r a2, fig.height=3.6, fig.width=7}
+summ %>%
+  transmute(subject, `actual scores` = sd_actual,
+            `teacher estimates: noise` = noise_sd, `teacher estimates: signal` = rational_sd,
+            `rational shrinker` = rational_sd) %>%
+  pivot_longer(-subject, names_to = "what", values_to = "sd") %>%
+  separate(what, into = c("bar", "part"), sep = ": ", fill = "right") %>%
+  mutate(bar = fct_relevel(bar, "actual scores", "teacher estimates", "rational shrinker"),
+         part = replace_na(part, "signal")) %>%
+  ggplot(aes(bar, sd, fill = part)) + geom_col(width = 0.6) + facet_wrap(~subject) +
+  scale_fill_manual(values = c(signal = BLUE, noise = RED), name = NULL) +
+  labs(x = NULL, y = "SD of scores (% correct)",
+       title = "Estimates vary a lot — but the variation is noise (the U4 wedge)",
+       subtitle = "a rational teacher this uncertain would barely differentiate students") +
+  theme(axis.text.x = element_text(angle = 20, hjust = 1))
+```
+
+# Classes really do differ in level (an assumption check)
+
+The model's between-class-variance assumption — classes sit at different average levels, so a
+teacher must assess to learn whether *its* class is ahead or behind — is borne out: the
+intraclass correlation of actual scores is substantial (ICC ≈ 0.28 Bangla, 0.51 math). We
+report this as a Bangladesh-specific observation and do not retune the model from it.
+
+```{r a4}
+summ %>% transmute(subject, `between-class SD` = round(between_sd, 1),
+                   `within-class SD` = round(within_sd, 1), ICC = round(icc, 2)) %>%
+  knitr::kable()
+```
+
+# Summary — Djaker
+
+- **U2 (match).** The estimate–truth slope is ≈ 0.05–0.09 — teachers have almost no
+  student-specific information, the compression an uninformative (grade-level) test produces.
+- **Compression (match).** Estimates shrink toward the class mean (overestimate low,
+  underestimate high) — the model's Signature 1 shape — plus a subject-level optimism offset.
+- **U4 (instructive match).** Teachers differentiate students *far* more than their accuracy
+  warrants, and the differentiation is noise: the **over-anchored / confidently-wrong** teacher
+  of pattern U4, the wedge that makes external diagnostics valuable.
+- **Assumption check.** Classes genuinely differ in level (ICC ≈ 0.28–0.51), supporting the
+  between-class-variance term.
+- **Caveats.** Single context (one grade, two subjects); the file has no learning outcomes, so
+  assessment → learning cannot be tested here; the optimism offset is richer than the minimal
+  model and a natural next addition.
